@@ -10,7 +10,7 @@ A lightweight Go CLI for role-based AI coding agent orchestration on top of [Her
 | **Tab** | A tab inside a workspace | `w1Q:t1` |
 | **Pane** | A split terminal frame inside a tab (hosts a shell or agent) | `w1Q:p1` |
 | **Agent (`kind`)** | The coding agent binary running in a pane | `claude`, `agy`, `devin`, `droid`, `pi`, `pig`, `octet` |
-| **Role** | A reusable role blueprint defined in TOML (purpose, default kind, model/effort, instructions) | `researcher`, `implementer`, `reviewer`, `inspector` |
+| **Role** | A reusable role blueprint defined in TOML (purpose, default kind, model/effort, instructions) | `planner`, `tech-lead`, `researcher`, `reviewer`, `coder`, `inspector` |
 | **State (`state.json`)** | Runtime mapping of active panes/agents to assigned roles and purposes | `~/.local/state/paddock/state.json` |
 | **Skill (`SKILL.md`)** | Instructions teaching a parent agent how to drive `pdk` | `~/.agents/skills/.../SKILL.md` |
 
@@ -68,7 +68,7 @@ pdk role unset w1Q:p1
 
 # 3. Spawn a role-assigned agent (use --dry-run to preview commands)
 pdk spawn --role inspector --kind claude --task "Summarize this directory in 3 lines"
-pdk spawn --branch feat/auth --create --role implementer --model opus --effort high --task "..."
+pdk spawn --branch feat/auth --create --role coder --task "..."
 
 # 4. Close a paddock-managed pane/agent and clean up state.json
 pdk close inspector-w0p6
