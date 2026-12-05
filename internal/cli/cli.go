@@ -11,6 +11,8 @@ import (
 	"paddock/internal/paddock"
 )
 
+var Version = "dev"
+
 type listOptions struct {
 	filter    paddock.Filter
 	asJSON    bool
@@ -23,6 +25,9 @@ func Run(prog string, args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	switch args[0] {
+	case "-v", "--version", "version":
+		fmt.Fprintf(stdout, "%s %s\n", prog, Version)
+		return 0
 	case "list":
 		return runList(prog, args[1:], stdout, stderr)
 	case "role":

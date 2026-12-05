@@ -22,7 +22,17 @@ A lightweight Go CLI for role-based AI coding agent orchestration on top of [Her
 - **Runtime state**:
   - `~/.local/state/paddock/state.json` (override with `--state-file` or `$PADDOCK_STATE_FILE`)
 
-## Build
+## Install
+
+### Via `mise` (recommended)
+
+```bash
+mise use -g "github:satoaki-ooto/harness-paddock"
+```
+
+This installs both `pdk` and `pdkctl` from GitHub Releases.
+
+### From source
 
 ```bash
 go build -o bin/pdk ./cmd/pdk
