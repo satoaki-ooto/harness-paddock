@@ -38,7 +38,7 @@ func TestBuildAndFilterEntries(t *testing.T) {
 		t.Fatalf("ParseSnapshot failed: %v", err)
 	}
 
-	roles := RoleRegistry{
+	st := State{
 		ByPaneID: map[string]RoleMeta{
 			"w1Q:p1": {Role: "researcher", Purpose: "investigate trust policy"},
 		},
@@ -47,7 +47,7 @@ func TestBuildAndFilterEntries(t *testing.T) {
 		},
 	}
 
-	entries := BuildEntries(snap, roles)
+	entries := BuildEntries(snap, st)
 	if len(entries) != 3 {
 		t.Fatalf("got %d entries, want 3", len(entries))
 	}

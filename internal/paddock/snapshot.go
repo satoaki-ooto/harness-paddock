@@ -81,16 +81,6 @@ type AgentSession struct {
 	Value string `json:"value"`
 }
 
-type RoleMeta struct {
-	Role    string `json:"role"`
-	Purpose string `json:"purpose,omitempty"`
-}
-
-type RoleRegistry struct {
-	ByPaneID    map[string]RoleMeta `json:"by_pane_id,omitempty"`
-	ByAgentName map[string]RoleMeta `json:"by_agent_name,omitempty"`
-}
-
 type Entry struct {
 	WorkspaceID      string `json:"workspace_id"`
 	WorkspaceLabel   string `json:"workspace_label"`
@@ -140,46 +130,14 @@ func ParseSnapshot(data []byte) (Snapshot, error) {
 	return env.Result.Snapshot, nil
 }
 
-func DefaultRolesPath() string {
-	if p := os.Getenv("PADDOCK_ROLES_FILE"); p != "" {
-		return p
-	}
-	if state := os.Getenv("XDG_STATE_HOME"); state != "" {
-		return filepath.Join(state, "paddock", "roles.json")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".local", "state", "paddock", "roles.json")
-}
-
-func LoadRoles(path string) (RoleRegistry, error) {
-	if path == "" {
-		return RoleRegistry{}, nil
-	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return RoleRegistry{}, nil
-	}
-	if err != nil {
-		return RoleRegistry{}, fmt.Errorf("read roles file %s: %w", path, err)
-	}
-	var reg RoleRegistry
-	if err := json.Unmarshal(data, &reg); err != nil {
-		return RoleRegistry{}, fmt.Errorf("parse roles file %s: %w", path, err)
-	}
-	return reg, nil
-}
-
-func BuildEntries(snap Snapshot, roles RoleRegistry) []Entry {
+func BuildEntries(snap Snapshot, st State) []Entry {
 	workspaces := indexWorkspaces(snap.Workspaces)
 	tabs := indexTabs(snap.Tabs)
 	agents := indexAgents(snap.Agents)
 
 	entries := make([]Entry, 0, len(snap.Panes))
 	for _, p := range snap.Panes {
-		entries = append(entries, buildEntry(p, workspaces[p.WorkspaceID], tabs[p.TabID], agents[p.PaneID], roles))
+		entries = append(entries, buildEntry(p, workspaces[p.WorkspaceID], tabs[p.TabID], agents[p.PaneID], st))
 	}
 	return entries
 }
@@ -237,7 +195,7 @@ func indexAgents(list []Agent) map[string]Agent {
 	return m
 }
 
-func buildEntry(p Pane, w Workspace, t Tab, a Agent, roles RoleRegistry) Entry {
+func buildEntry(p Pane, w Workspace, t Tab, a Agent, st State) Entry {
 	e := Entry{
 		WorkspaceID:    p.WorkspaceID,
 		WorkspaceLabel: w.Label,
@@ -251,7 +209,7 @@ func buildEntry(p Pane, w Workspace, t Tab, a Agent, roles RoleRegistry) Entry {
 	}
 	applyWorktree(&e, w.Worktree)
 	applyAgent(&e, a, p.AgentSession)
-	applyRole(&e, roles)
+	applyRole(&e, st)
 	return e
 }
 
@@ -283,14 +241,14 @@ func applyAgent(e *Entry, a Agent, paneSession *AgentSession) {
 	}
 }
 
-func applyRole(e *Entry, roles RoleRegistry) {
-	if meta, ok := roles.ByPaneID[e.PaneID]; ok {
+func applyRole(e *Entry, st State) {
+	if meta, ok := st.ByPaneID[e.PaneID]; ok {
 		e.Role = meta.Role
 		e.Purpose = meta.Purpose
 		return
 	}
 	if e.AgentName != "" {
-		if meta, ok := roles.ByAgentName[e.AgentName]; ok {
+		if meta, ok := st.ByAgentName[e.AgentName]; ok {
 			e.Role = meta.Role
 			e.Purpose = meta.Purpose
 		}

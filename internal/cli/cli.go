@@ -14,7 +14,7 @@ import (
 type listOptions struct {
 	filter    paddock.Filter
 	asJSON    bool
-	rolesFile string
+	stateFile string
 }
 
 func Run(prog string, args []string, stdout, stderr io.Writer) int {
@@ -35,7 +35,7 @@ func Run(prog string, args []string, stdout, stderr io.Writer) int {
 }
 
 func printUsage(prog string, w io.Writer) {
-	fmt.Fprintf(w, "Usage:\n  %s <subcommand> [flags]\n\nSubcommands:\n  list    List Herdr workspaces, tabs, panes, agents, and roles\n  role    Inspect role definitions (list, get)\n", prog)
+	fmt.Fprintf(w, "Usage:\n  %s <subcommand> [flags]\n\nSubcommands:\n  list    List Herdr workspaces, tabs, panes, agents, and roles\n  role    Inspect and assign roles (list, get, set, unset)\n", prog)
 }
 
 func runList(prog string, args []string, stdout, stderr io.Writer) int {
@@ -48,12 +48,12 @@ func runList(prog string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", prog, err)
 		return 1
 	}
-	roles, err := paddock.LoadRoles(opts.rolesFile)
+	st, err := paddock.LoadState(opts.stateFile)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", prog, err)
 		return 1
 	}
-	entries := paddock.FilterEntries(paddock.BuildEntries(snap, roles), opts.filter)
+	entries := paddock.FilterEntries(paddock.BuildEntries(snap, st), opts.filter)
 	if err := writeEntries(stdout, entries, opts.asJSON); err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", prog, err)
 		return 1
@@ -71,7 +71,7 @@ func parseListFlags(prog string, args []string, stderr io.Writer) (listOptions, 
 	fs.StringVar(&opts.filter.Worktree, "worktree", "", "filter by worktree checkout path")
 	fs.StringVar(&opts.filter.Role, "role", "", "filter by role")
 	fs.StringVar(&opts.filter.Kind, "kind", "", "filter by agent kind (claude, devin, agy, droid, ...)")
-	fs.StringVar(&opts.rolesFile, "roles-file", paddock.DefaultRolesPath(), "path to role registry JSON")
+	fs.StringVar(&opts.stateFile, "state-file", paddock.DefaultStatePath(), "path to state.json")
 	if err := fs.Parse(args); err != nil {
 		return listOptions{}, err
 	}

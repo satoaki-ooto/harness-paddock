@@ -24,6 +24,19 @@ type roleGetOptions struct {
 	instructionsOnly bool
 }
 
+type roleSetOptions struct {
+	target    string
+	role      string
+	purpose   string
+	rolesDir  string
+	stateFile string
+}
+
+type roleUnsetOptions struct {
+	target    string
+	stateFile string
+}
+
 func runRole(prog string, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		printRoleUsage(prog, stdout)
@@ -34,6 +47,10 @@ func runRole(prog string, args []string, stdout, stderr io.Writer) int {
 		return runRoleList(prog, args[1:], stdout, stderr)
 	case "get":
 		return runRoleGet(prog, args[1:], stdout, stderr)
+	case "set":
+		return runRoleSet(prog, args[1:], stdout, stderr)
+	case "unset":
+		return runRoleUnset(prog, args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "%s role: unknown subcommand %q\n", prog, args[0])
 		printRoleUsage(prog, stderr)
@@ -42,7 +59,7 @@ func runRole(prog string, args []string, stdout, stderr io.Writer) int {
 }
 
 func printRoleUsage(prog string, w io.Writer) {
-	fmt.Fprintf(w, "Usage:\n  %s role list [--json] [--roles-dir DIR]\n  %s role get <role> [--json] [--instructions-only] [--roles-dir DIR]\n", prog, prog)
+	fmt.Fprintf(w, "Usage:\n  %s role list [--json] [--roles-dir DIR]\n  %s role get <role> [--json] [--instructions-only] [--roles-dir DIR]\n  %s role set <pane-id|agent-name> <role> [--purpose TEXT] [--state-file PATH] [--roles-dir DIR]\n  %s role unset <pane-id|agent-name> [--state-file PATH]\n", prog, prog, prog, prog)
 }
 
 func resolveRoleSources(explicitDir string) []paddock.RoleSource {
@@ -153,4 +170,97 @@ func writeRoleSpec(w io.Writer, spec paddock.RoleSpec, opts roleGetOptions) erro
 	_, err := fmt.Fprintf(w, "name: %s\nscope: %s\ndefault_kind: %s\ndescription: %s\npath: %s\n\n%s\n",
 		spec.Name, dashIfEmpty(spec.Scope), dashIfEmpty(spec.DefaultKind), dashIfEmpty(spec.Description), spec.Path, spec.Instructions)
 	return err
+}
+
+func runRoleSet(prog string, args []string, stdout, stderr io.Writer) int {
+	opts, err := parseRoleSetFlags(prog, args, stderr)
+	if err != nil {
+		return 2
+	}
+	if _, err := paddock.GetRoleSpecFromSources(resolveRoleSources(opts.rolesDir), opts.role); err != nil {
+		fmt.Fprintf(stderr, "%s role set: %v\n", prog, err)
+		return 1
+	}
+	st, err := paddock.LoadState(opts.stateFile)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s role set: %v\n", prog, err)
+		return 1
+	}
+	paddock.SetRole(&st, opts.target, paddock.RoleMeta{Role: opts.role, Purpose: opts.purpose})
+	if err := paddock.SaveState(opts.stateFile, st); err != nil {
+		fmt.Fprintf(stderr, "%s role set: %v\n", prog, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "assigned %s -> %s (%s)\n", opts.target, opts.role, opts.stateFile)
+	return 0
+}
+
+func parseRoleSetFlags(prog string, args []string, stderr io.Writer) (roleSetOptions, error) {
+	pos, flagArgs := popLeadingPositionals(args, 2)
+	var opts roleSetOptions
+	fs := flag.NewFlagSet(prog+" role set", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&opts.purpose, "purpose", "", "short description of the task assigned to this target")
+	fs.StringVar(&opts.rolesDir, "roles-dir", "", "override role directory (skips project/global merge)")
+	fs.StringVar(&opts.stateFile, "state-file", paddock.DefaultStatePath(), "path to state.json")
+	if err := fs.Parse(flagArgs); err != nil {
+		return roleSetOptions{}, err
+	}
+	pos = append(pos, fs.Args()...)
+	if len(pos) < 2 {
+		fmt.Fprintf(stderr, "%s role set: <pane-id|agent-name> and <role> are required\n", prog)
+		return roleSetOptions{}, flag.ErrHelp
+	}
+	opts.target, opts.role = pos[0], pos[1]
+	return opts, nil
+}
+
+func runRoleUnset(prog string, args []string, stdout, stderr io.Writer) int {
+	opts, err := parseRoleUnsetFlags(prog, args, stderr)
+	if err != nil {
+		return 2
+	}
+	st, err := paddock.LoadState(opts.stateFile)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s role unset: %v\n", prog, err)
+		return 1
+	}
+	if !paddock.UnsetRole(&st, opts.target) {
+		fmt.Fprintf(stderr, "%s role unset: %q is not assigned\n", prog, opts.target)
+		return 1
+	}
+	if err := paddock.SaveState(opts.stateFile, st); err != nil {
+		fmt.Fprintf(stderr, "%s role unset: %v\n", prog, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "unassigned %s (%s)\n", opts.target, opts.stateFile)
+	return 0
+}
+
+func parseRoleUnsetFlags(prog string, args []string, stderr io.Writer) (roleUnsetOptions, error) {
+	pos, flagArgs := popLeadingPositionals(args, 1)
+	var opts roleUnsetOptions
+	fs := flag.NewFlagSet(prog+" role unset", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&opts.stateFile, "state-file", paddock.DefaultStatePath(), "path to state.json")
+	if err := fs.Parse(flagArgs); err != nil {
+		return roleUnsetOptions{}, err
+	}
+	pos = append(pos, fs.Args()...)
+	if len(pos) < 1 {
+		fmt.Fprintf(stderr, "%s role unset: <pane-id|agent-name> is required\n", prog)
+		return roleUnsetOptions{}, flag.ErrHelp
+	}
+	opts.target = pos[0]
+	return opts, nil
+}
+
+func popLeadingPositionals(args []string, max int) ([]string, []string) {
+	var pos []string
+	i := 0
+	for i < len(args) && len(pos) < max && !strings.HasPrefix(args[i], "-") {
+		pos = append(pos, args[i])
+		i++
+	}
+	return pos, args[i:]
 }
