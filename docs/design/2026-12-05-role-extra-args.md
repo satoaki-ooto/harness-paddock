@@ -1,51 +1,51 @@
-# Role 定義への `extra_args` 導入設計
+# Design Doc: Introducing `extra_args` to Role Definitions
 
-# 背景
+# Background
 
-`harness-paddock`（`pdk` / `pdkctl`）では、親エージェントから `worktrunk`（`wt`）と Herdr を使って Role（役割）付きの子エージェントを新規 worktree 上に自動起動する運用を進めている。
+`harness-paddock` (`pdk` / `pdkctl`) orchestrates role-assigned child coding agents in isolated git worktrees using `worktrunk` (`wt`) and Herdr.
 
-現状、各エージェント CLI（`claude`、`agy`、`devin` 等）は新しい worktree ディレクトリを開くたびにワークスペース信頼（untrust）確認や権限モード承認で停止することが多く、人間の都度介入が発生している。各 CLI ごとに信頼スキップや権限モードのフラグ名・値体系が異なる（例：`agy` の `--mode`、`claude` の `--permission-mode`、`devin` の `--respect-workspace-trust` / `--permission-mode`）ため、`pdk` 本体で暗黙的に自動 trust するよりも、Role 定義（TOML）に起動時追加引数（`extra_args`）を明示的に書ける仕組みが求められている。
+Today, agent CLIs (`claude`, `agy`, `devin`, etc.) frequently pause for workspace trust confirmation or permission approvals whenever a new worktree directory is opened, requiring manual human intervention. Because each CLI uses different flags and value conventions for trust and permission modes (for example, `agy --mode`, `claude --permission-mode`, and `devin --respect-workspace-trust` / `--permission-mode`), it is safer and more maintainable to let users declare CLI-specific startup arguments (`extra_args`) explicitly in Role TOML definitions rather than having `pdk` implicitly bypass workspace trust.
 
-一方で、現行の Role TOML パーサ（`internal/paddock/roles.go`）はフラットな文字列値のみを扱う軽量実装であり、`extra_args` の導入にあたってはスキーマ・トークナイザ・`default_kind` との整合・`--kind` 上書き境界・CLI 末尾引数および予約フラグとの衝突検査を含めて安全に設計する必要がある。
+However, the current Role TOML parser (`internal/paddock/roles.go`) only supports flat string values. Introducing `extra_args` requires carefully designing the schema, tokenizer/parser, `default_kind` consistency rules, `--kind` override boundaries, and argument conflict validation against CLI trailing arguments and reserved flags.
 
-# 目的 = このプロジェクトのゴール
+# Goal
 
-Role 定義（TOML）から各エージェント CLI 固有の起動引数（`extra_args`）を安全かつ予測可能に渡せるようにし、将来の Role スキーマ拡張にも耐えられるパーサ・引数検証・解決の境界を整えること。
+Enable Role definitions (TOML) to pass CLI-specific startup arguments (`extra_args`) safely and predictably, while establishing a clean parser and argument-resolution boundary that can accommodate future Role schema growth.
 
-# ゴールインパクト
+# Goal Impact
 
-- 新規 worktree で子エージェントを起動する際の権限・trust 確認による手動停止を減らし、親エージェントからの自律起動・並列実行を安定させられる。
-- スペースや引用符を含む CLI 引数（ツール許可パターンやパス等）も破損なく安全に渡せる。
-- Role に定義した CLI 種別と `extra_args` の不整合、予約フラグ（`--model` 等）との衝突、および Role 引数と CLI 末尾引数の境界またぎ重複による意図しない挙動や起動エラーを構造的に防げる。
+- Reduces manual interruptions caused by workspace trust and permission prompts when spawning child agents in new worktrees, improving autonomous and parallel execution reliability.
+- Preserves arguments containing spaces or quotes (such as tool allowlist patterns or paths with spaces) without fragile shell-splitting bugs.
+- Structurally prevents mismatches between a Role's target CLI and its `extra_args`, collisions with reserved flags (`--model`, `--effort`, etc.), and cross-boundary duplicate flag conflicts between Role definitions and CLI trailing arguments.
 
-# やること
+# In-Scope
 
-- Role TOML スキーマに文字列配列フィールド `extra_args`（`[]string`）を追加する。
-- Go 標準ライブラリのみで、型付き値（`string` / `[]string`）を返すパーサへ拡張し、文字列配列（単一行・複数行・配列内 `#` コメント・`"..."` エスケープ・末尾カンマ・空配列・構文エラー時の行番号報告を含む）を安全に解釈できるようにする。
-- `extra_args` が非空であるにもかかわらず `default_kind` が空の Role は、読み込み時点でエラーとする。
-- Role に `default_kind` が定義されている場合、実行時の `--kind` による別 CLI への上書きを禁止し、実行時上書き可能項目を `model` / `effort` に明示的に限定する（破壊的変更として README および次回リリースノートに明記する）。
-- 引数検証・連結境界を設け、以下をエラーとして拒否したうえで `model/effort -> Role extra_args -> CLI 末尾` の順で連結する:
-  - Role 側の `extra_args` と CLI 末尾引数（`-- <args...>`）の境界をまたぐ同一フラグ名（`-` 始まりトークンの `=` より前）の重複（片側内での繰り返し指定は許可）。
-  - `AgentProfile` が予約するフラグ（`ModelFlag` / `EffortFlag`: `--model`, `--effort`, `--thinking`, `--reasoning`）の Role `extra_args` または CLI 末尾引数への混入。
-- `pdk role get`（テキストに `model` / `effort` / `extra_args` を追加、および `--json`）と `pdk spawn --dry-run`（既存の `planned_commands`）から、解決された `extra_args` と起動コマンドを事前に検証できるようにする。
+- Add a string-array field `extra_args` (`[]string`) to the Role TOML schema.
+- Extend the Go standard-library-only TOML parser to return typed values (`string` / `[]string`) and safely parse string arrays (single-line, multi-line, `#` comments inside arrays, `"..."` escape sequences, trailing commas, empty arrays, and line-numbered syntax errors).
+- Reject Roles at load time when `extra_args` is non-empty and `default_kind` is empty.
+- Disallow overriding a Role's `default_kind` via `--kind` when `default_kind` is set, explicitly limiting runtime overrides to `model` and `effort` (documenting this breaking change in `README.md` and the next release notes).
+- Introduce an argument validation and ordering boundary that rejects the following conflicts as errors, then emits arguments in the order `model/effort -> Role extra_args -> CLI trailing args`:
+  - Cross-boundary duplicate flag names (tokens starting with `-`, normalized to the substring before `=`) appearing in both Role `extra_args` and CLI trailing `-- <args...>` (repeated flags within a single side remain allowed).
+  - Reserved flags owned by `AgentProfile` (`ModelFlag` / `EffortFlag`: `--model`, `--effort`, `--thinking`, `--reasoning`) appearing in either Role `extra_args` or CLI trailing arguments.
+- Surface resolved `extra_args` for pre-flight inspection in `pdk role get` (adding `model`, `effort`, and `extra_args` to text output, plus `--json`) and `pdk spawn --dry-run` (via existing `planned_commands`).
 
-# やらないこと
+# Non-Goals (Out-of-Scope)
 
-- `pdk` 本体による暗黙の自動 trust（未知のリポジトリを無条件に信頼扱いにする仕組み）の実装。
-- `.paddock/roles/`（プロジェクトローカル）に対する `extra_args` のスコープ制限。未信頼リポジトリの隔離は Role スコープ制御ではなく、将来導入するプロセスレベルの sandbox（`nono` 等）で担保する前提とする。
-- フル仕様の外部 TOML ライブラリ導入や、現時点で不要なネストテーブル・数値・真偽値・リテラル文字列（`'...'`）など全 TOML 型の網羅対応。
-- CLI ごとのフラグ意味論（どのフラグが引数を取るか、繰り返し可能か等）の完全なマッピングテーブル構築、および重複フラグの自動除去。
-- `SpawnResult` JSON スキーマへの新規フィールド追加（既存の `planned_commands` で十分確認可能なため）。
+- Implicit auto-trust in `pdk` itself (unconditionally marking unknown repositories as trusted).
+- Scope-based restrictions blocking `extra_args` in project-local `.paddock/roles/*.toml`. Isolating untrusted repositories is deferred to process-level sandboxing (e.g., `nono`) rather than Role-scope filtering.
+- Adding third-party TOML parser dependencies or supporting unneeded TOML types (nested tables, numbers, booleans, dates, or single-quoted literal strings `'...'`).
+- Building a per-CLI flag semantics table (whether each flag takes a value or is repeatable) or attempting automatic flag deduplication.
+- Adding new fields to the `SpawnResult` JSON schema (existing `planned_commands` already exposes resolved arguments).
 
-# 概要
+# Overview
 
-Role 読み込み境界（TOML Tokenizer & Loader）で `extra_args` を文字列配列として厳密にトークナイズ・型検証し、`extra_args` 非空かつ `default_kind` 空の Role を読み込み時点で拒否する。起動設定解決境界（Spawn Resolver）では「`default_kind` 固定ガード」と「予約フラグおよび境界またぎ重複フラグの衝突検査」を経たうえで、`model/effort -> Role extra_args -> CLI 末尾` の順に連結し、`Agent Argument Builder` が Herdr 起動コマンド（`herdr agent start` / `herdr pane run`）へ渡す構造にする。
+At the Role loading boundary (`TOML Typed Value Parser` & `Role Schema Validator`), `extra_args` is strictly tokenized and type-checked as a string array, and any Role with non-empty `extra_args` and an empty `default_kind` is rejected fail-fast. At the spawn resolution boundary (`Spawn Resolver`), `Kind Override Guard` enforces `default_kind` immutability, and `Arg Conflict Validator` rejects reserved flags and cross-boundary duplicate flags before `Agent Argument Builder` concatenates arguments in the order `model/effort -> Role extra_args -> CLI trailing args` for both Herdr-native (`herdr agent start`) and pane-wrapped (`herdr pane run`) launchers.
 
-## 変更の地図
+## Map of Changes
 
-### 境界と差分(静的) [必須]
+### Boundaries and Delta (Static)
 
-#### 変更前（Before）
+#### Before
 
 ```mermaid
 flowchart TD
@@ -57,7 +57,7 @@ flowchart TD
     ArgBuilder --> Launcher["Herdr Launcher (agent start / pane run)"]
 ```
 
-#### 変更後（After）
+#### After
 
 ```mermaid
 flowchart TD
@@ -72,7 +72,7 @@ flowchart TD
     ArgBuilder --> Launcher["Herdr Launcher (agent start / pane run)"]
 ```
 
-### データの流れ(動的) [必要に応じて]
+### Data Flow (Dynamic)
 
 ```mermaid
 sequenceDiagram
@@ -104,33 +104,33 @@ sequenceDiagram
     end
 ```
 
-# 詳細設計
+# Detailed Design
 
-## 重要な設計判断とトレードオフ
+## Key Design Decisions and Trade-offs
 
-| 検討した論点 | 決定事項 | 考慮したシナリオ(なぜ避けたか / 許容したか) | 見直しの条件 |
+| Decision Topic | Decision | Scenario Considered (Avoided / Accepted) | Revisit Trigger |
 | :--- | :--- | :--- | :--- |
-| Role TOML での `extra_args` 記法とパーサ境界 | 正規の TOML 文字列配列（`extra_args = ["...", "..."]`）を採用し、標準ライブラリで型付き値（`string` / `[]string`）パーサを実装する。文字列は `"..."` のみ対応（`'`・非文字列要素・配列閉じ括弧後の余計な文字は行番号付きエラー）。既存文字列キーの後方互換は維持し、`roles.go` の `deliberate` コメントも本方針に合わせて更新する | 単一文字列の空白分割ではスペースや引用符を含む引数（例：`--allowed-tools "Bash(git *)"`）が壊れやすく、後から配列へ移行すると既存全ユーザーの TOML を壊す破壊的変更になるため、今のうちに配列対応する。リテラル文字列 `'...'` は現行パーサと一貫させるため非対応とする | ネストテーブルや複合型が多数必要になり、自作標準ライブラリパーサの保守コストが外部依存ゼロの方針を上回ったとき |
-| `extra_args` 非空時の `default_kind` 必須制約 | `len(extra_args) > 0` なのに `default_kind` が空の Role は読み込み時点でエラーにする | `default_kind` が空だと `--kind` ガードが機能せず、特定 CLI 向けの `extra_args` が任意の別 CLI に渡る抜け穴になる。読み込み時点で fail-fast に落とすことで設定ミスを早期検出できる | CLI 非依存の共通 `extra_args` を扱う明確な要件が出たとき |
-| 実行時 `--kind` 上書きの可否 | Role に `default_kind` が定義されている場合、実行時の異なる `--kind` 指定をエラーとし、実行時上書き可能対象を `model` / `effort` に限定する（同一値・省略・`default_kind` 空時は許可）。破壊的変更として README および次回リリースノートに明記する | 一時的な `--kind` 上書きを許すと、元 CLI 専用の `extra_args`（例：`devin` の `--respect-workspace-trust`）が別 CLI へ渡って起動失敗する、あるいはサイレントに無効化されて意図しない権限で動くため、`kind` の変更は人間が Role 定義で行う契約にする | 1 つの Role を複数 CLI で動的に切り替えながら運用する強い要件が出たとき（その場合は CLI ごとのプロファイル分離を検討） |
-| プロジェクトローカル（`.paddock/roles/`）での `extra_args` の扱い | project / global の両方で `extra_args` を許可する。同名 Role は従来どおり project 側ファイルが global 側を丸ごと隠す（フィールド単位マージはしない） | 外部の未信頼リポジトリに危険な `extra_args` が混入するシナリオはあるが、Role スコープ単位で制限を掛けるよりも、未信頼リポジトリの隔離はプロセスレベルの sandbox（`nono` 等）で構造的に閉じ込める方が安全と判断した | プロセスレベルの sandbox なしで、未信頼の外部リポジトリに対して `pdk` を常用する運用になったとき |
-| Role `extra_args` と CLI 末尾 `-- <args...>` の結合・重複フラグの扱い | 両方を `model/effort -> Role extra_args -> CLI 末尾` の順で連結しつつ、**Role 側と CLI 側の境界をまたぐ同一フラグ名（`-` 始まりトークンの `=` より前）の重複はエラー**にする（片側内での繰り返し指定は許可し、後続値の推測はしない） | CLI ごとのフラグ意味論テーブルなしで自動除去を行うと、スペース区切り値付きフラグ（例：`--mode plan`）で値が孤立して誤動作する、または `--add-dir` 等の繰り返し可能フラグを誤除去する問題が避けられない。さらに後勝ちの CLI では単純連結が「CLI 優先」になり意図と食い違うため、境界またぎの重複は明示エラーで止める方が安全と判断した（Role 側・CLI 側双方に `--add-dir` を書くケースはエラーとなる制約をドキュメントに明記する） | CLI 側から Role の `extra_args` 内フラグを明示的に上書き・併用したいケースが頻発したとき（明示的な上書きモードまたはフラグ意味論定義の導入を検討） |
-| `BuildAgentArgs` 生成フラグ（予約フラグ）との衝突 | `AgentProfile` が持つ `ModelFlag` / `EffortFlag`（`--model`, `--effort`, `--thinking`, `--reasoning`）を予約フラグとし、Role `extra_args`・CLI 末尾のどちらに含まれていてもエラーにする（`--model` / `--effort` オプションの使用を案内） | `BuildAgentArgs` が生成するモデル・思考量フラグと `extra_args` 内の同フラグが重複すると、CLI 側で意図しない上書きや起動エラーが発生する。論点 5 と同じ検査関数で統一的に検出する | `AgentProfile` のモデル・思考量フラグを `extra_args` 経由で直接制御する必要が出たとき |
-| 確認系表示（`pdk role get` / `--dry-run`） | `pdk role get` のテキスト出力に `model` / `effort` / `extra_args`（`ShellJoin` で 1 行、空時は `-`）を追加し、`--instructions-only` の挙動は維持する。`SpawnResult` JSON は変更せず、既存の `planned_commands` で確認する（`<wt_path>` / `<pane_id>` がプレースホルダである旨をドキュメントに明記） | `dry-run` の `planned_commands` には組み立て済みの `agentArgs` がすでに出力されるため、`SpawnResult` のスキーマ変更は不要。`role get` テキスト出力は `model` / `effort` と揃えて `extra_args` を出すことで、起動前の設定確認性を高める | 機械可読な形で `SpawnResult` に `extra_args` を個別フィールドとして参照する外部連携要件が出たとき |
+| `extra_args` syntax and parser boundary in Role TOML | Use standard TOML string arrays (`extra_args = ["...", "..."]`) with a stdlib typed-value parser (`string` / `[]string`). Support double-quoted `"..."` strings only; reject `'...'`, non-string elements, and trailing tokens after `]` with line-numbered errors. Preserve backward compatibility for existing string keys and update the `deliberate` parser comment. | Splitting a single string on whitespace breaks arguments containing spaces or quotes (e.g., `--allowed-tools "Bash(git *)"`) and would force a breaking migration across all existing Role TOMLs later. Disallowing `'...'` keeps consistency with the existing parser. | When nested tables or complex TOML types are needed and maintaining the custom stdlib parser outweighs keeping zero external dependencies. |
+| Requiring `default_kind` when `extra_args` is non-empty | Reject Roles with `len(extra_args) > 0 && default_kind == ""` at load time. | Without `default_kind`, the `--kind` override guard cannot protect against passing CLI-specific `extra_args` to an arbitrary CLI. Failing fast at load time catches misconfiguration immediately. | When a concrete need arises for CLI-agnostic `extra_args` shared across different agent kinds. |
+| Runtime `--kind` override policy | When a Role defines `default_kind`, reject any differing `--kind` flag as an error and restrict runtime overrides to `model` and `effort` (same `--kind`, omitted `--kind`, or empty `default_kind` remain allowed). Document this breaking change in `README.md` and release notes. | Allowing ad-hoc `--kind` overrides lets CLI-specific `extra_args` (such as `devin --respect-workspace-trust`) reach an incompatible CLI and fail—or be silently dropped, causing unintended permission behavior. Changing `kind` belongs in the Role definition. | When a strong operational need emerges to switch CLIs dynamically under a single Role name (at which point per-CLI profiles should be considered). |
+| `extra_args` in project-local `.paddock/roles/*.toml` | Allow `extra_args` in both project and global scopes. Preserve existing precedence where a project Role file completely shadows a global Role file of the same name (no field-level merging). | Untrusted third-party repositories could inject dangerous flags via `.paddock/roles/`, but process-level sandboxing (e.g., `nono`) provides a stronger security boundary than Role-scope filtering. | If `pdk` is routinely used on untrusted external repositories without process-level sandboxing. |
+| Combining Role `extra_args` with CLI trailing `-- <args...>` and duplicate flags | Concatenate in order `model/effort -> Role extra_args -> CLI trailing args`, and **reject cross-boundary duplicate flag names** (tokens starting with `-`, compared up to `=`) as an error. Allow repeated flags within the same side and do not guess whether a flag takes a following value. | Without a per-CLI flag semantics table, automatic deduplication either leaves orphaned value tokens (e.g., `--mode plan` leaving `plan`) or strips legitimate repeatable flags like `--add-dir`. Plain concatenation lets last-flag-wins CLIs silently override Role settings. Failing explicitly on cross-boundary duplicates is predictable and safe (document that passing `--add-dir` on both sides is an error). | When users frequently need to override or combine the same flag across Role `extra_args` and CLI trailing arguments (consider an explicit override mode or flag-semantics metadata). |
+| Collisions with `BuildAgentArgs` reserved flags | Treat `AgentProfile.ModelFlag` and `EffortFlag` (`--model`, `--effort`, `--thinking`, `--reasoning`) as reserved flags; reject them in either Role `extra_args` or CLI trailing arguments and direct callers to use `--model` / `--effort`. | Duplicate model/effort flags cause silent overrides or CLI startup failures. Reusing the same conflict validator keeps validation uniform. | If a CLI requires passing model/effort flags directly through `extra_args` outside `AgentProfile`. |
+| Inspection output (`pdk role get` / `--dry-run`) | Add `model`, `effort`, and `extra_args` (formatted on one line via `ShellJoin`, or `-` when empty) to `pdk role get` text output while preserving `--instructions-only`. Keep `SpawnResult` JSON unchanged and rely on existing `planned_commands` (documenting that `<wt_path>` and `<pane_id>` are placeholders). | `dry-run` `planned_commands` already includes assembled `agentArgs`, so no `SpawnResult` schema change is needed. Displaying `model`, `effort`, and `extra_args` together in `role get` improves pre-flight visibility. | When downstream automation requires structured `extra_args` as a dedicated field in `SpawnResult` JSON. |
 
-## 変更の段階
+## Stages of Change
 
-各 Phase は独立してテスト・検証できる成果の単位（GitHub Issue 単位）とする。
+Each stage is an independently verifiable outcome unit (corresponding to one GitHub Issue).
 
-- **Phase 1: Role TOML 配列トークナイザとスキーマ契約の確立**
-  - `RoleSpec` に `ExtraArgs []string`（`json:"extra_args,omitempty"`）を追加し、`parseFlatTOML` を型付き値（`string` / `[]string`）返却へ置き換えてキーごとに型を検証する。
-  - 標準ライブラリのみで文字列配列（単一行・複数行・配列内 `#` コメント・`"..."` エスケープ・末尾カンマ・空配列）を解釈でき、`'`・非文字列要素・配列閉じ括弧後の余計な文字を行番号付きエラーにする（既存文字列キーは後方互換維持、`deliberate` コメント更新）。
-  - `len(extra_args) > 0 && default_kind == ""` の Role を読み込み時点でエラーにし、project 同名 Role が global 側をファイル単位で隠す挙動を含めて単体テストで検証できる状態にする。
-- **Phase 2: `default_kind` 上書きガードと引数衝突検査・連結の実装**
-  - `default_kind` が設定された Role に対する異なる `--kind` 指定エラー（同一値・省略・`default_kind` 空時は許可、`model`/`effort` 上書きは維持）を実装する。
-  - 同一の検査関数で ① Role `extra_args` と CLI 末尾 `-- <args...>` の境界またぎ同一フラグ名重複（片側内繰り返しは許可）、② `profile.ModelFlag` / `profile.EffortFlag` の予約フラグ混入をエラーにする。
-  - 最終順序 `model/effort -> Role extra_args -> CLI 末尾` で Herdr-native / `pane run`（`ShellJoin`）両経路に安全に渡ることを単体テストおよび `DryRun: true` で検証できる状態にする。
-- **Phase 3: 表示・ドキュメント整備（破壊的変更告知含む）と実機検証**
-  - `pdk role get` テキスト出力に `model` / `effort` / `extra_args`（`ShellJoin` 1 行、空時は `-`）を追加し、`--instructions-only` 維持・`--json`・`pdk spawn --dry-run`（実装追加なし・テストのみ）を CLI テストで検証する。
-  - `cli/spawn.go` の `--kind` ヘルプ文言、`README.md`、`AGENTS.md`、`skills/paddock/SKILL.md` を新仕様へ同期し、`--kind` 上書き禁止の破壊的変更を README および次回リリースノートに明記する。
-  - 実際の `~/.config/paddock/roles/*.toml`（`agy` / `claude` / `devin`）に `extra_args` を設定し、`HERDR_ENV=1` 環境下で新規 worktree 起動が trust・権限待ちなく通ることを実機確認して結果を記録する。
+- **Phase 1: Role TOML string-array parser and `extra_args` schema contract**
+  - Add `ExtraArgs []string` (`json:"extra_args,omitempty"`) to `RoleSpec` and replace `parseFlatTOML` with a typed-value (`string` / `[]string`) stdlib parser with per-key type validation.
+  - Parse single-line and multi-line string arrays (with `#` comments, `"..."` escapes, trailing commas, and empty arrays) while returning line-numbered errors for `'...'`, non-string elements, and trailing tokens after `]`, preserving backward compatibility for existing string keys and updating the `deliberate` comment.
+  - Reject Roles with `len(extra_args) > 0 && default_kind == ""` at load time, and verify array parsing, validation, and whole-file project-over-global shadowing with unit tests.
+- **Phase 2: `default_kind` override guard and argument conflict validation / concatenation**
+  - Reject differing `--kind` overrides when `default_kind` is set (allowing matching `--kind`, omitted `--kind`, empty `default_kind`, and `model` / `effort` overrides).
+  - Validate in one shared check that (1) no flag name duplicates across the Role `extra_args` and CLI trailing `-- <args...>` boundary (same-side repetition remains allowed) and (2) no `AgentProfile` reserved flag (`ModelFlag` / `EffortFlag`) appears in Role or CLI extra args.
+  - Verify final ordering (`model/effort -> Role extra_args -> CLI trailing args`) and safe quoting across both Herdr-native and `pane run` (`ShellJoin`) paths via unit tests and `DryRun: true`.
+- **Phase 3: CLI display, documentation (including breaking change notice), and live verification**
+  - Add `model`, `effort`, and `extra_args` (`ShellJoin` single line, `-` when empty) to `pdk role get` text output, preserve `--instructions-only`, and add CLI tests for `role get` and `spawn --dry-run` (no `SpawnResult` schema change).
+  - Update `--kind` flag help text, `README.md`, `AGENTS.md`, and embedded `skills/paddock/SKILL.md` for the new contract, and document the `--kind` override breaking change in `README.md` and `v0.2.0` release notes.
+  - Configure `extra_args` in live `~/.config/paddock/roles/*.toml` (`agy`, `claude`, `devin`) and verify under `HERDR_ENV=1` that `pdk spawn --branch ... --create` launches cleanly in new worktrees without workspace trust or permission stalls.
