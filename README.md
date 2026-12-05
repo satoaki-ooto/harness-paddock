@@ -35,9 +35,12 @@ This installs both `pdk` and `pdkctl` from GitHub Releases.
 ### From source
 
 ```bash
-go build -o bin/pdk ./cmd/pdk
-go build -o bin/pdkctl ./cmd/pdkctl
+mise run build
 ```
+
+### Agent Skill
+
+The repository includes an agent skill at [skills/paddock/SKILL.md](skills/paddock/SKILL.md). Link it into your skills directory (for example `~/.agents/skills/paddock`) so parent coding agents know how to discover roles, spawn workers, and close them safely.
 
 ## Usage
 

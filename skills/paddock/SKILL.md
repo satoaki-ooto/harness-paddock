@@ -1,0 +1,108 @@
+---
+name: paddock
+description: "Orchestrate role-assigned coding agents across Herdr panes and worktrunk (wt) worktrees using pdk / pdkctl. Use when the user asks to inspect running agents/roles, spawn role-based child agents (claude, agy, devin, droid, pi, pig, octet), delegate worktree tasks with roles, or safely close finished paddock-managed agents. Requires HERDR_ENV=1."
+---
+
+# Paddock (`pdk` / `pdkctl`)
+
+Use `pdk` (alias: `pdkctl`) to discover Herdr workspaces/tabs/panes/agents with their assigned roles, spawn role-assigned agents in git worktrees or sibling panes, and safely close finished agents.
+
+Combine this skill with the base `herdr` skill for reading output (`herdr agent read`) and inspecting blocked dialogs.
+
+## Prerequisites
+
+Verify that you are running inside Herdr and `pdk` is available:
+
+```bash
+test "${HERDR_ENV:-}" = 1 && command -v pdk >/dev/null
+```
+
+If `HERDR_ENV` is not `1`, stop and tell the user you are not running inside Herdr.
+
+## 1. Discover roles and live agents
+
+Always inspect available roles and currently running agents before spawning new ones:
+
+```bash
+pdk role list --json
+pdk list --agents-only
+```
+
+- Roles are merged in priority order: project `.paddock/roles/*.toml` -> global `~/.config/paddock/roles/*.toml`.
+- Inspect a role's full instructions with `pdk role get <role>` (or `--instructions-only`).
+- Filter active panes/agents with `--workspace <id|label>`, `--worktree <path>`, `--role <role>`, `--kind <kind>`, or `--json`.
+
+## 2. Spawn a role-assigned agent
+
+### In a git worktree (`wt` + `herdr`)
+
+```bash
+# New branch worktree
+pdk spawn --branch "<branch>" --create --role "<role>" \
+  --purpose "<short purpose>" \
+  --task "<self-contained task instructions>" \
+  --wait --json
+
+# Existing branch worktree (reuses workspace and splits a new pane)
+pdk spawn --branch "<branch>" --role "<role>" \
+  --task "<self-contained task instructions>" \
+  --wait --json
+```
+
+### In a sibling pane of the current workspace
+
+```bash
+pdk spawn --role "<role>" [--kind "<kind>"] [--model "<model>"] [--effort "<effort>"] \
+  --purpose "<short purpose>" \
+  --task "<self-contained task instructions>" \
+  --wait --json [-- <native-agent-args...>]
+```
+
+- Use `--dry-run` to preview the exact `wt` / `herdr` commands without mutating state.
+- Supported kinds:
+  - **Herdr-native (`herdr-agent`)**: `claude`, `agy`, `devin`, `droid`, `pi` — support `--task`, `--wait`, and `herdr agent read`/`prompt`.
+  - **Pane-wrapped (`herdr-pane-run`)**: `pig`, `octet` — launched via `herdr pane run`; pass extra flags after `--`.
+- Pass native flags (for example `--mode auto` for `agy`) after `--`.
+
+## 3. Run multiple agents in parallel and wait safely
+
+When running multiple Herdr-native agents in parallel and waiting for completion:
+
+- Prefer running `pdk spawn ... --task "..." --wait --json` concurrently (e.g., background jobs + `wait`) rather than `pdk spawn` without `--wait` followed immediately by `herdr agent wait`.
+  - Reason: `herdr agent prompt --wait` enforces the `idle -> working -> settled` activity gate, whereas standalone `herdr agent wait` can return immediately if the agent has not transitioned to `working` yet.
+
+## 4. Inspect output and handle `blocked`
+
+Check status and read output before taking any next action:
+
+```bash
+pdk list --agents-only
+herdr agent read "<agent-name>" --source recent-unwrapped --lines 120
+```
+
+- **`idle` or `done`**: Read the output, verify results (and `git status`/`diff` if code was changed), and summarize for the user.
+- **`blocked`**: The child agent is waiting on an approval or question UI. **Do not approve prompts on the user's behalf and do not force-close the pane.** Read the screen and ask the user how to proceed.
+
+## 5. Safely close finished agents
+
+Only close a pane after confirming its status is `idle` or `done` and you have read its output:
+
+```bash
+pdk close "<agent-name-or-pane-id>"
+```
+
+- `pdk close` refuses to close:
+  1. The current calling pane (`$HERDR_PANE_ID`)
+  2. Any pane not tracked in `state.json`
+  3. Any agent whose status is `working` or `blocked`
+- Do **not** pass `--force` unless the user explicitly asks to force-close a pane.
+- Do **not** automatically run `git push`, `wt merge`, `wt remove`, or `herdr workspace close` unless the user explicitly requests it.
+
+## Manual role tagging
+
+To attach or remove a role on an already-running pane/agent:
+
+```bash
+pdk role set "<pane-id-or-agent-name>" "<role>" --purpose "<short purpose>"
+pdk role unset "<pane-id-or-agent-name>"
+```
