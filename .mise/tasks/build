@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Build pdk and pdkctl binaries into bin/"
+set -euo pipefail
+
+mkdir -p bin
+VERSION="${VERSION:-dev}"
+LDFLAGS="-s -w -X paddock/internal/cli.Version=${VERSION}"
+go build -trimpath -ldflags "$LDFLAGS" -o bin/pdk ./cmd/pdk
+go build -trimpath -ldflags "$LDFLAGS" -o bin/pdkctl ./cmd/pdkctl

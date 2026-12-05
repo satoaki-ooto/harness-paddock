@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#MISE description="Cross-compile release archives and checksums into dist/"
+set -euo pipefail
+
+TAG="${TAG:-dev}"
+rm -rf dist
+mkdir -p dist
+LDFLAGS="-s -w -X paddock/internal/cli.Version=${TAG}"
+
+for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+  GOOS="${target%/*}"
+  GOARCH="${target#*/}"
+  stage="dist/stage_${GOOS}_${GOARCH}"
+  mkdir -p "$stage"
+  CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath -ldflags "$LDFLAGS" -o "$stage/pdk" ./cmd/pdk
+  CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath -ldflags "$LDFLAGS" -o "$stage/pdkctl" ./cmd/pdkctl
+  tar -C "$stage" -czf "dist/harness-paddock_${TAG}_${GOOS}_${GOARCH}.tar.gz" pdk pdkctl
+  rm -rf "$stage"
+done
+
+(cd dist && sha256sum *.tar.gz > checksums.txt)
+ls -lh dist/

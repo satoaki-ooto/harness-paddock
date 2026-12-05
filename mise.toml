@@ -5,38 +5,6 @@ go = "latest"
 description = "Run Go unit tests"
 run = "go test -v ./..."
 
-[tasks.build]
-description = "Build pdk and pdkctl binaries into bin/"
-run = """
-mkdir -p bin
-VERSION="${VERSION:-dev}"
-LDFLAGS="-s -w -X paddock/internal/cli.Version=${VERSION}"
-go build -trimpath -ldflags "$LDFLAGS" -o bin/pdk ./cmd/pdk
-go build -trimpath -ldflags "$LDFLAGS" -o bin/pdkctl ./cmd/pdkctl
-"""
-
 [tasks.ci]
 description = "Run full CI check (test + build)"
 depends = ["test", "build"]
-
-[tasks.release-build]
-description = "Cross-compile release archives and checksums into dist/"
-run = """
-set -euo pipefail
-TAG="${TAG:-dev}"
-rm -rf dist
-mkdir -p dist
-LDFLAGS="-s -w -X paddock/internal/cli.Version=${TAG}"
-for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
-  GOOS="${target%/*}"
-  GOARCH="${target#*/}"
-  stage="dist/stage_${GOOS}_${GOARCH}"
-  mkdir -p "$stage"
-  CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath -ldflags "$LDFLAGS" -o "$stage/pdk" ./cmd/pdk
-  CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath -ldflags "$LDFLAGS" -o "$stage/pdkctl" ./cmd/pdkctl
-  tar -C "$stage" -czf "dist/harness-paddock_${TAG}_${GOOS}_${GOARCH}.tar.gz" pdk pdkctl
-  rm -rf "$stage"
-done
-(cd dist && sha256sum *.tar.gz > checksums.txt)
-ls -lh dist/
-"""
