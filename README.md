@@ -40,7 +40,15 @@ mise run build
 
 ### Agent Skill
 
-The repository includes an agent skill at [skills/paddock/SKILL.md](skills/paddock/SKILL.md). Link it into your skills directory (for example `~/.agents/skills/paddock`) so parent coding agents know how to discover roles, spawn workers, and close them safely.
+`SKILL.md` is embedded in the `pdk` binary. Install it into `~/.agents/skills/paddock/SKILL.md`:
+
+```bash
+pdk skill install
+# Or inspect / install to a custom directory:
+pdk skill print
+pdk skill install --dir ~/.gemini/config/skills/paddock
+pdk skill uninstall
+```
 
 ## Usage
 
