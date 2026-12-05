@@ -1,0 +1,120 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"text/tabwriter"
+
+	"paddock/internal/paddock"
+)
+
+type listOptions struct {
+	filter    paddock.Filter
+	asJSON    bool
+	rolesFile string
+}
+
+func Run(prog string, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		printUsage(prog, stdout)
+		return 0
+	}
+	switch args[0] {
+	case "list":
+		return runList(prog, args[1:], stdout, stderr)
+	case "role":
+		return runRole(prog, args[1:], stdout, stderr)
+	default:
+		fmt.Fprintf(stderr, "%s: unknown subcommand %q\n", prog, args[0])
+		printUsage(prog, stderr)
+		return 2
+	}
+}
+
+func printUsage(prog string, w io.Writer) {
+	fmt.Fprintf(w, "Usage:\n  %s <subcommand> [flags]\n\nSubcommands:\n  list    List Herdr workspaces, tabs, panes, agents, and roles\n  role    Inspect role definitions (list, get)\n", prog)
+}
+
+func runList(prog string, args []string, stdout, stderr io.Writer) int {
+	opts, err := parseListFlags(prog, args, stderr)
+	if err != nil {
+		return 2
+	}
+	snap, err := paddock.FetchSnapshot(context.Background())
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", prog, err)
+		return 1
+	}
+	roles, err := paddock.LoadRoles(opts.rolesFile)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", prog, err)
+		return 1
+	}
+	entries := paddock.FilterEntries(paddock.BuildEntries(snap, roles), opts.filter)
+	if err := writeEntries(stdout, entries, opts.asJSON); err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", prog, err)
+		return 1
+	}
+	return 0
+}
+
+func parseListFlags(prog string, args []string, stderr io.Writer) (listOptions, error) {
+	var opts listOptions
+	fs := flag.NewFlagSet(prog+" list", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.BoolVar(&opts.asJSON, "json", false, "output JSON")
+	fs.BoolVar(&opts.filter.AgentsOnly, "agents-only", false, "show only panes running an agent")
+	fs.StringVar(&opts.filter.Workspace, "workspace", "", "filter by workspace ID or label")
+	fs.StringVar(&opts.filter.Worktree, "worktree", "", "filter by worktree checkout path")
+	fs.StringVar(&opts.filter.Role, "role", "", "filter by role")
+	fs.StringVar(&opts.filter.Kind, "kind", "", "filter by agent kind (claude, devin, agy, droid, ...)")
+	fs.StringVar(&opts.rolesFile, "roles-file", paddock.DefaultRolesPath(), "path to role registry JSON")
+	if err := fs.Parse(args); err != nil {
+		return listOptions{}, err
+	}
+	return opts, nil
+}
+
+func writeEntries(w io.Writer, entries []paddock.Entry, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(entries)
+	}
+	return writeTable(w, entries)
+}
+
+func writeTable(w io.Writer, entries []paddock.Entry) error {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "WS\tLABEL\tTAB\tPANE\tKIND\tAGENT\tROLE\tSTATUS")
+	for _, e := range entries {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			e.WorkspaceID,
+			dashIfEmpty(e.WorkspaceLabel),
+			e.TabID,
+			formatPaneID(e.PaneID, e.Focused),
+			dashIfEmpty(e.AgentKind),
+			dashIfEmpty(e.AgentName),
+			dashIfEmpty(e.Role),
+			dashIfEmpty(e.AgentStatus),
+		)
+	}
+	return tw.Flush()
+}
+
+func formatPaneID(paneID string, focused bool) string {
+	if focused {
+		return paneID + "*"
+	}
+	return paneID
+}
+
+func dashIfEmpty(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
