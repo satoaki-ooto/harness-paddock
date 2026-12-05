@@ -15,6 +15,8 @@ type RoleSpec struct {
 	Scope        string `json:"scope,omitempty"`
 	Description  string `json:"description"`
 	DefaultKind  string `json:"default_kind,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Effort       string `json:"effort,omitempty"`
 	Instructions string `json:"instructions,omitempty"`
 	Path         string `json:"path"`
 }
@@ -153,6 +155,8 @@ func loadRoleFile(path, scope string) (RoleSpec, error) {
 		Scope:        scope,
 		Description:  kv["description"],
 		DefaultKind:  kv["default_kind"],
+		Model:        kv["model"],
+		Effort:       kv["effort"],
 		Instructions: kv["instructions"],
 		Path:         path,
 	}, nil
