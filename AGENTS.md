@@ -1,26 +1,27 @@
 # AGENTS.md
 
-`harness-paddock`（バイナリ: `pdk` / `pdkctl`）の開発・運用ルールです。
+Development and operational rules for `harness-paddock` (binaries: `pdk` / `pdkctl`).
 
-## 構成
+## Layout
 
-- `cmd/pdk/`, `cmd/pdkctl/` — CLI エントリーポイント（中身は共通の `internal/cli`）
-- `internal/paddock/` — コアロジック
-  - `snapshot.go` — `herdr api snapshot` の取得・パース・フィルタ
-  - `roles.go` — `.paddock/roles/*.toml` → `~/.config/paddock/roles/*.toml` の階層読み込み
-  - `state.go` — `~/.local/state/paddock/state.json` のアトミック読み書き
-  - `agents.go` — 対応エージェント（`claude`, `agy`, `devin`, `droid`, `pi`, `pig`, `octet`）のプロファイルと引数変換
-  - `spawn.go` — `wt` / `herdr` を組み合わせた起動パイプライン
-- `.paddock/roles/` — このリポジトリ固有の Role 定義
+- `cmd/pdk/`, `cmd/pdkctl/` — CLI entrypoints (shared implementation in `internal/cli`)
+- `internal/paddock/` — Core logic
+  - `snapshot.go` — Fetch, parse, join, and filter `herdr api snapshot`
+  - `roles.go` — Layered role TOML loader (`.paddock/roles/*.toml` -> `~/.config/paddock/roles/*.toml`)
+  - `state.go` — Atomic read/write of `~/.local/state/paddock/state.json`
+  - `agents.go` — Profiles and CLI flag mapping for `claude`, `agy`, `devin`, `droid`, `pi`, `pig`, `octet`
+  - `spawn.go` — Worktree/pane/agent spawn pipeline (`wt` + `herdr`)
+  - `close.go` — Safe pane/agent shutdown (`herdr pane close`) with self-pane and managed-state guards
+- `.paddock/roles/` — Repository-local role definitions
 
-## 開発方針
+## Guidelines
 
-- Go 標準ライブラリのみで構成し、不要な外部依存を増やさない。
-- `herdr` 制御系コマンドは `HERDR_ENV=1` 環境下でのみ実行する。
-- テスト実行・ビルド:
+- Use Go standard library only; avoid adding external dependencies.
+- Only invoke `herdr` control commands when `HERDR_ENV=1`.
+- Run tests and build:
   ```bash
   go test -v ./...
   go build -o bin/pdk ./cmd/pdk
   go build -o bin/pdkctl ./cmd/pdkctl
   ```
-- Role を追加するときは `.paddock/roles/<name>.toml`（または `~/.config/paddock/roles/<name>.toml`）に `name`, `description`, `default_kind`, `instructions`（任意で `model`, `effort`）を記述する。
+- Define roles in `.paddock/roles/<name>.toml` (or `~/.config/paddock/roles/<name>.toml`) with `name`, `description`, `default_kind`, `instructions`, and optional `model` / `effort`.
