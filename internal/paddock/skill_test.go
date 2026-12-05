@@ -4,8 +4,42 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
+
+func TestResolveSkillDirs(t *testing.T) {
+	home := "/home/tester"
+
+	got, err := ResolveSkillDirs(home, "claude", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := []string{"/home/tester/.claude/skills/paddock"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+
+	got, err = ResolveSkillDirs(home, "claude,agy,devin", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want = []string{
+		"/home/tester/.claude/skills/paddock",
+		"/home/tester/.gemini/config/skills/paddock",
+		"/home/tester/.config/devin/skills/paddock",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+
+	if _, err := ResolveSkillDirs(home, "claude", "/tmp/custom"); err == nil {
+		t.Fatal("expected error when combining --dir and --agent")
+	}
+	if _, err := ResolveSkillDirs(home, "unknown-agent", ""); err == nil {
+		t.Fatal("expected error for unknown --agent")
+	}
+}
 
 func TestSkillInstallAndUninstall(t *testing.T) {
 	if len(EmbeddedSkill()) == 0 {

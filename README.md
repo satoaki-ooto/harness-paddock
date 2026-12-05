@@ -40,14 +40,15 @@ mise run build
 
 ### Agent Skill
 
-`SKILL.md` is embedded in the `pdk` binary. Install it into `~/.agents/skills/paddock/SKILL.md`:
+`SKILL.md` is embedded in the `pdk` binary. Install it into `~/.agents/skills/paddock/SKILL.md` (default) or target specific agents via `--agent`:
 
 ```bash
-pdk skill install
-# Or inspect / install to a custom directory:
-pdk skill print
-pdk skill install --dir ~/.gemini/config/skills/paddock
-pdk skill uninstall
+pdk skill install                        # ~/.agents/skills/paddock/SKILL.md
+pdk skill install --agent claude         # ~/.claude/skills/paddock/SKILL.md
+pdk skill install --agent claude,agy     # install for multiple agents
+pdk skill install --dir /custom/path     # explicit directory
+pdk skill print                          # print embedded SKILL.md
+pdk skill uninstall --agent claude       # remove installed skill
 ```
 
 ## Usage
