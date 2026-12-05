@@ -57,7 +57,17 @@ func ResolveCloseTarget(snap Snapshot, st State, target, selfPaneID string, forc
 	if !force && !isManagedInState(st, entry.PaneID, entry.AgentName) {
 		return CloseResult{}, fmt.Errorf("pane %s is not managed by paddock (pass --force to close anyway)", entry.PaneID)
 	}
+	if !force && isActiveAgentStatus(entry.AgentKind, entry.AgentStatus) {
+		return CloseResult{}, fmt.Errorf("refusing to close pane %s: agent is %q (wait for idle/done or pass --force)", entry.PaneID, entry.AgentStatus)
+	}
 	return CloseResult{PaneID: entry.PaneID, AgentName: entry.AgentName, Role: entry.Role}, nil
+}
+
+func isActiveAgentStatus(kind, status string) bool {
+	if kind == "" {
+		return false
+	}
+	return status == "working" || status == "blocked"
 }
 
 func findTargetEntry(entries []Entry, target string) (Entry, bool) {
