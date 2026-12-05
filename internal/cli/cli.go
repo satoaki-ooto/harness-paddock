@@ -29,6 +29,8 @@ func Run(prog string, args []string, stdout, stderr io.Writer) int {
 		return runRole(prog, args[1:], stdout, stderr)
 	case "spawn":
 		return runSpawn(prog, args[1:], stdout, stderr)
+	case "close":
+		return runClose(prog, args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "%s: unknown subcommand %q\n", prog, args[0])
 		printUsage(prog, stderr)
@@ -37,7 +39,7 @@ func Run(prog string, args []string, stdout, stderr io.Writer) int {
 }
 
 func printUsage(prog string, w io.Writer) {
-	fmt.Fprintf(w, "Usage:\n  %s <subcommand> [flags]\n\nSubcommands:\n  list    List Herdr workspaces, tabs, panes, agents, and roles\n  role    Inspect and assign roles (list, get, set, unset)\n  spawn   Launch a role-assigned agent in a worktree or sibling pane\n", prog)
+	fmt.Fprintf(w, "Usage:\n  %s <subcommand> [flags]\n\nSubcommands:\n  list    List Herdr workspaces, tabs, panes, agents, and roles\n  role    Inspect and assign roles (list, get, set, unset)\n  spawn   Launch a role-assigned agent in a worktree or sibling pane\n  close   Close a managed pane/agent and remove it from state.json\n", prog)
 }
 
 func runList(prog string, args []string, stdout, stderr io.Writer) int {
