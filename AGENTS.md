@@ -19,10 +19,10 @@ Development and operational rules for `harness-paddock` (binaries: `pdk` / `pdkc
 - Use Go standard library only; avoid adding external dependencies.
 - Only invoke `herdr` control commands when `HERDR_ENV=1`.
 - In `.github/workflows/`, always pin every action to a full commit SHA with a version comment (e.g., `actions/setup-go@<sha> # v7.1.0`).
-- Run tests and build:
+- Run tests and build via `mise` tasks (defined in `mise.toml`):
   ```bash
-  go test -v ./...
-  go build -o bin/pdk ./cmd/pdk
-  go build -o bin/pdkctl ./cmd/pdkctl
+  mise run test
+  mise run build
+  mise run ci
   ```
 - Define roles in `.paddock/roles/<name>.toml` (or `~/.config/paddock/roles/<name>.toml`) with `name`, `description`, `default_kind`, `instructions`, and optional `model` / `effort`.
