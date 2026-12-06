@@ -12,14 +12,15 @@ import (
 )
 
 type RoleSpec struct {
-	Name         string `json:"name"`
-	Scope        string `json:"scope,omitempty"`
-	Description  string `json:"description"`
-	DefaultKind  string `json:"default_kind,omitempty"`
-	Model        string `json:"model,omitempty"`
-	Effort       string `json:"effort,omitempty"`
-	Instructions string `json:"instructions,omitempty"`
-	Path         string `json:"path"`
+	Name         string   `json:"name"`
+	Scope        string   `json:"scope,omitempty"`
+	Description  string   `json:"description"`
+	DefaultKind  string   `json:"default_kind,omitempty"`
+	Model        string   `json:"model,omitempty"`
+	Effort       string   `json:"effort,omitempty"`
+	ExtraArgs    []string `json:"extra_args,omitempty"`
+	Instructions string   `json:"instructions,omitempty"`
+	Path         string   `json:"path"`
 }
 
 type RoleSource struct {
@@ -147,11 +148,20 @@ func loadRoleFile(path, scope string) (RoleSpec, error) {
 	if err != nil {
 		return RoleSpec{}, fmt.Errorf("parse role file %s: %w", path, err)
 	}
+	if err := validateRoleValues(kv); err != nil {
+		return RoleSpec{}, fmt.Errorf("parse role file %s: %w", path, err)
+	}
 	str := func(key string) string {
 		if v, ok := kv[key]; ok && v.kind == tomlString {
 			return v.str
 		}
 		return ""
+	}
+	list := func(key string) []string {
+		if v, ok := kv[key]; ok && v.kind == tomlStringArray {
+			return v.list
+		}
+		return nil
 	}
 	name := str("name")
 	if name == "" {
@@ -164,9 +174,29 @@ func loadRoleFile(path, scope string) (RoleSpec, error) {
 		DefaultKind:  str("default_kind"),
 		Model:        str("model"),
 		Effort:       str("effort"),
+		ExtraArgs:    list("extra_args"),
 		Instructions: str("instructions"),
 		Path:         path,
 	}, nil
+}
+
+func validateRoleValues(kv map[string]tomlValue) error {
+	for _, key := range []string{"name", "description", "default_kind", "model", "effort", "instructions"} {
+		if v, ok := kv[key]; ok && v.kind != tomlString {
+			return fmt.Errorf("line %d: key %q expects string", v.line, key)
+		}
+	}
+	v, ok := kv["extra_args"]
+	if !ok {
+		return nil
+	}
+	if v.kind != tomlStringArray {
+		return fmt.Errorf("line %d: key %q expects string array", v.line, "extra_args")
+	}
+	if len(v.list) > 0 && kv["default_kind"].str == "" {
+		return fmt.Errorf("line %d: extra_args requires default_kind to be set", v.line)
+	}
+	return nil
 }
 
 type tomlValueKind int
@@ -266,7 +296,7 @@ func parseBasicString(s string, lineNo int) (string, int, error) {
 	}
 	v, err := strconv.Unquote(s[:end+1])
 	if err != nil {
-		return "", 0, fmt.Errorf("line %d: %w", lineNo, err)
+		return "", 0, fmt.Errorf("line %d: invalid string %s: %w", lineNo, s[:end+1], err)
 	}
 	return v, end + 1, nil
 }
