@@ -9,8 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
+
+var ErrKindOverride = errors.New("kind override not allowed")
 
 type SpawnRequest struct {
 	Branch      string
@@ -80,6 +83,9 @@ func resolveSpawnConfig(req SpawnRequest) (resolvedSpawn, error) {
 	if err != nil {
 		return resolvedSpawn{}, err
 	}
+	if spec.DefaultKind != "" && req.Kind != "" && req.Kind != spec.DefaultKind {
+		return resolvedSpawn{}, fmt.Errorf("%w: role %q pins default_kind %q but --kind %q was given (only --model/--effort may be overridden)", ErrKindOverride, spec.Name, spec.DefaultKind, req.Kind)
+	}
 	kind := firstNonEmpty(req.Kind, spec.DefaultKind)
 	if kind == "" {
 		return resolvedSpawn{}, fmt.Errorf("agent kind is required (set --kind or default_kind in role %q)", spec.Name)
@@ -90,7 +96,7 @@ func resolveSpawnConfig(req SpawnRequest) (resolvedSpawn, error) {
 	}
 	model := firstNonEmpty(req.Model, spec.Model)
 	effort := firstNonEmpty(req.Effort, spec.Effort)
-	agentArgs, err := BuildAgentArgs(profile, model, effort, req.ExtraArgs)
+	agentArgs, err := BuildAgentArgs(profile, model, effort, slices.Concat(spec.ExtraArgs, req.ExtraArgs))
 	if err != nil {
 		return resolvedSpawn{}, err
 	}
