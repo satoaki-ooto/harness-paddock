@@ -2,12 +2,15 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"paddock/internal/paddock"
 )
@@ -23,7 +26,14 @@ func writeSpawnRoleDir(t *testing.T, toml string) string {
 
 func runSpawnCapture(t *testing.T, prog string, args []string) (int, string, string) {
 	t.Helper()
-	t.Setenv("HERDR_ENV", "")
+	return runSpawnEnv(t, prog, args, map[string]string{"HERDR_ENV": ""})
+}
+
+func runSpawnEnv(t *testing.T, prog string, args []string, env map[string]string) (int, string, string) {
+	t.Helper()
+	for k, v := range env {
+		t.Setenv(k, v)
+	}
 	var stdout, stderr bytes.Buffer
 	code := runSpawn(prog, args, &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
@@ -304,5 +314,320 @@ func TestSpawnHelpTextKindFlag(t *testing.T) {
 	}
 	if strings.Contains(stderr, "agent kind override") {
 		t.Fatalf("help output still claims unconditional --kind override:\n%s", stderr)
+	}
+}
+
+func TestSpawnDryRunPlacementModes(t *testing.T) {
+	dir := writeSpawnRoleDir(t, `name = "coder"
+default_kind = "claude"
+`)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentStart := []string{"herdr", "agent", "start", "coder-pane", "--kind", "claude", "--pane", "<pane_id>"}
+	splitCurrent := func(direction string) []string {
+		return []string{"herdr", "pane", "split", "--current", "--direction", direction, "--cwd", cwd, "--no-focus"}
+	}
+	splitTab := func(direction string) []string {
+		return []string{"herdr", "pane", "split", "--pane", "<tab_pane_id>", "--direction", direction, "--cwd", cwd, "--no-focus"}
+	}
+	tabCreate := func(extra ...string) []string {
+		cmd := []string{"herdr", "tab", "create", "--workspace", "<workspace_id>", "--cwd", cwd}
+		cmd = append(cmd, extra...)
+		return append(cmd, "--no-focus")
+	}
+	tests := []struct {
+		name string
+		args []string
+		want [][]string
+	}{
+		{"current-pane defaults to right", nil, [][]string{splitCurrent("right"), agentStart}},
+		{"current-pane explicit pane and right", []string{"--target", "pane", "--direction", "right"}, [][]string{splitCurrent("right"), agentStart}},
+		{"current-pane down", []string{"--direction", "down"}, [][]string{splitCurrent("down"), agentStart}},
+		{"explicit pane target down", []string{"--target", "pane", "--direction", "down"}, [][]string{splitCurrent("down"), agentStart}},
+		{"new tab without label", []string{"--target", "tab"}, [][]string{tabCreate(), agentStart}},
+		{"new tab with label", []string{"--target", "tab", "--tab-label", "reviewers"}, [][]string{tabCreate("--label", "reviewers"), agentStart}},
+		{"new tab label with spaces", []string{"--target", "tab", "--tab-label", "my label"}, [][]string{tabCreate("--label", "my label"), agentStart}},
+		{"existing tab right", []string{"--tab", "t-42"}, [][]string{splitTab("right"), agentStart}},
+		{"existing tab down", []string{"--tab", "t-42", "--direction", "down"}, [][]string{splitTab("down"), agentStart}},
+		{"existing tab with explicit pane target", []string{"--target", "pane", "--tab", "t-42"}, [][]string{splitTab("right"), agentStart}},
+		{"branch worktree", []string{"--branch", "feat/x"}, [][]string{
+			{"wt", "switch", "feat/x", "--no-cd", "--format=json"},
+			{"herdr", "worktree", "open", "--path", "<wt_path>", "--label", "feat/x", "--no-focus", "--json"},
+			agentStart,
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			argsFor := func(extra ...string) []string {
+				args := []string{"--role", "coder", "--roles-dir", dir, "--dry-run"}
+				args = append(args, tt.args...)
+				return append(args, extra...)
+			}
+
+			code, stdout, stderr := runSpawnCapture(t, "pdk", argsFor())
+			if code != 0 {
+				t.Fatalf("text runSpawn exit code = %d, stderr:\n%s", code, stderr)
+			}
+			var wantLines []string
+			for _, cmd := range tt.want {
+				wantLines = append(wantLines, paddock.ShellJoin(cmd))
+			}
+			if lines := plannedCommandLines(t, stdout); !slices.Equal(lines, wantLines) {
+				t.Fatalf("text planned commands = %q, want %q\nstdout:\n%s", lines, wantLines, stdout)
+			}
+
+			code, stdout, stderr = runSpawnCapture(t, "pdk", argsFor("--json"))
+			if code != 0 {
+				t.Fatalf("json runSpawn exit code = %d, stderr:\n%s", code, stderr)
+			}
+			var res paddock.SpawnResult
+			if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+				t.Fatalf("stdout is not a SpawnResult JSON: %v\n%s", err, stdout)
+			}
+			if !res.DryRun {
+				t.Fatal("expected dry_run = true")
+			}
+			if len(res.PlannedCommands) != len(tt.want) {
+				t.Fatalf("got %d planned commands, want %d: %q", len(res.PlannedCommands), len(tt.want), res.PlannedCommands)
+			}
+			for i, want := range tt.want {
+				if !slices.Equal(res.PlannedCommands[i], want) {
+					t.Fatalf("planned_commands[%d] = %q, want %q", i, res.PlannedCommands[i], want)
+				}
+			}
+			if res.TabID != "" || res.TabLabel != "" {
+				t.Fatalf("dry-run result must keep tab fields empty: %+v", res)
+			}
+			var raw map[string]any
+			if err := json.Unmarshal([]byte(stdout), &raw); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := raw["tab_id"]; ok {
+				t.Fatalf("dry-run JSON must omit empty tab_id:\n%s", stdout)
+			}
+			if _, ok := raw["tab_label"]; ok {
+				t.Fatalf("dry-run JSON must omit empty tab_label:\n%s", stdout)
+			}
+		})
+	}
+}
+
+func TestSpawnPlacementFlagErrors(t *testing.T) {
+	dir := writeSpawnRoleDir(t, `name = "coder"
+default_kind = "claude"
+`)
+	tests := []struct {
+		name       string
+		args       []string
+		wantStderr []string
+	}{
+		{"branch with explicit pane target", []string{"--branch", "feat/x", "--target", "pane"}, []string{"--branch cannot be combined with --target"}},
+		{"branch with tab target", []string{"--branch", "feat/x", "--target", "tab"}, []string{"--branch cannot be combined with --target"}},
+		{"branch with explicit right direction", []string{"--branch", "feat/x", "--direction", "right"}, []string{"--branch cannot be combined with --direction"}},
+		{"branch with down direction", []string{"--branch", "feat/x", "--direction", "down"}, []string{"--branch cannot be combined with --direction"}},
+		{"branch with tab", []string{"--branch", "feat/x", "--tab", "t-1"}, []string{"--branch cannot be combined with --tab"}},
+		{"branch with tab label", []string{"--branch", "feat/x", "--target", "tab", "--tab-label", "l"}, []string{"--branch cannot be combined with"}},
+		{"branch with tab label only", []string{"--branch", "feat/x", "--tab-label", "l"}, []string{"--branch cannot be combined with --tab-label"}},
+		{"target tab with explicit right", []string{"--target", "tab", "--direction", "right"}, []string{"--target tab cannot be combined with --direction"}},
+		{"target tab with down", []string{"--target", "tab", "--direction", "down"}, []string{"--target tab cannot be combined with --direction"}},
+		{"target tab with tab", []string{"--target", "tab", "--tab", "t-1"}, []string{"--target tab cannot be combined with --tab"}},
+		{"tab label without target", []string{"--tab-label", "l"}, []string{"--tab-label requires --target tab"}},
+		{"tab label with explicit pane", []string{"--target", "pane", "--tab-label", "l"}, []string{"--tab-label requires --target tab"}},
+		{"tab label with existing tab", []string{"--tab", "t-1", "--tab-label", "l"}, []string{"--tab-label requires --target tab"}},
+		{"unknown target", []string{"--target", "bogus"}, []string{"--target must be"}},
+		{"unknown direction", []string{"--direction", "sideways"}, []string{"--direction must be"}},
+		{"empty target", []string{"--target", ""}, []string{"--target must be"}},
+		{"empty direction", []string{"--direction", ""}, []string{"--direction must be"}},
+		{"empty tab", []string{"--tab", ""}, []string{"--tab must not be empty"}},
+		{"whitespace tab", []string{"--tab", "  \t "}, []string{"--tab must not be empty"}},
+		{"empty tab label", []string{"--target", "tab", "--tab-label", ""}, []string{"--tab-label must not be empty"}},
+		{"whitespace tab label", []string{"--target", "tab", "--tab-label", "   "}, []string{"--tab-label must not be empty"}},
+		{"empty tab label without target", []string{"--tab-label", ""}, []string{"--tab-label must not be empty"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			args := append([]string{"--role", "coder", "--roles-dir", dir, "--dry-run"}, tt.args...)
+			code, stdout, stderr := runSpawnCapture(t, "pdk", args)
+			if code != 1 {
+				t.Fatalf("runSpawn exit code = %d, want 1\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+			}
+			if stdout != "" {
+				t.Fatalf("expected empty stdout, got:\n%s", stdout)
+			}
+			for _, want := range tt.wantStderr {
+				if !strings.Contains(stderr, want) {
+					t.Fatalf("stderr %q does not contain %q", stderr, want)
+				}
+			}
+		})
+	}
+}
+
+func TestWriteSpawnResultLiveText(t *testing.T) {
+	base := paddock.SpawnResult{
+		Role: "coder", Kind: "claude", Launcher: "herdr-agent",
+		WorkspaceID: "w1", TabID: "t1", PaneID: "p1", AgentName: "coder-p1",
+	}
+	tests := []struct {
+		name   string
+		mutate func(*paddock.SpawnResult)
+		want   string
+	}{
+		{
+			name: "includes tab id without label",
+			want: "spawned role=coder kind=claude launcher=herdr-agent workspace=w1 tab=t1 pane=p1 agent=coder-p1\n",
+		},
+		{
+			name:   "appends tab label",
+			mutate: func(r *paddock.SpawnResult) { r.TabLabel = "reviewers" },
+			want:   "spawned role=coder kind=claude launcher=herdr-agent workspace=w1 tab=t1 pane=p1 agent=coder-p1 tab_label=reviewers\n",
+		},
+		{
+			name: "empty ids render as dashes",
+			mutate: func(r *paddock.SpawnResult) {
+				*r = paddock.SpawnResult{Role: "coder", Kind: "claude", Launcher: "herdr-agent"}
+			},
+			want: "spawned role=coder kind=claude launcher=herdr-agent workspace=- tab=- pane=- agent=-\n",
+		},
+		{
+			name:   "tab label with spaces stays inline",
+			mutate: func(r *paddock.SpawnResult) { r.TabLabel = "my label" },
+			want:   "spawned role=coder kind=claude launcher=herdr-agent workspace=w1 tab=t1 pane=p1 agent=coder-p1 tab_label=my label\n",
+		},
+		{
+			name:   "tab label control chars are escaped",
+			mutate: func(r *paddock.SpawnResult) { r.TabLabel = "a\x1b]0;pwn\x07" },
+			want:   "spawned role=coder kind=claude launcher=herdr-agent workspace=w1 tab=t1 pane=p1 agent=coder-p1 tab_label=a\\x1b]0;pwn\\a\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := base
+			if tt.mutate != nil {
+				tt.mutate(&res)
+			}
+			var buf bytes.Buffer
+			if err := writeSpawnResult(&buf, res, false); err != nil {
+				t.Fatalf("writeSpawnResult failed: %v", err)
+			}
+			if buf.String() != tt.want {
+				t.Fatalf("output = %q, want %q", buf.String(), tt.want)
+			}
+		})
+	}
+}
+
+func TestWriteSpawnResultJSONTabFields(t *testing.T) {
+	res := paddock.SpawnResult{
+		WorkspaceID: "w1", TabID: "t-1", TabLabel: "rev\tiew\x1b",
+		PaneID: "p1", AgentName: "coder-p1", Kind: "claude", Role: "coder", Launcher: "herdr-agent",
+	}
+	var buf bytes.Buffer
+	if err := writeSpawnResult(&buf, res, true); err != nil {
+		t.Fatalf("writeSpawnResult JSON failed: %v", err)
+	}
+	var decoded paddock.SpawnResult
+	if err := json.Unmarshal(buf.Bytes(), &decoded); err != nil {
+		t.Fatalf("output is not a SpawnResult JSON: %v\n%s", err, buf.String())
+	}
+	if decoded.TabID != "t-1" || decoded.TabLabel != "rev\tiew\x1b" {
+		t.Fatalf("JSON must carry raw tab_id/tab_label, got %+v", decoded)
+	}
+	if !strings.Contains(buf.String(), `"tab_id": "t-1"`) || !strings.Contains(buf.String(), `"tab_label"`) {
+		t.Fatalf("JSON output missing tab fields:\n%s", buf.String())
+	}
+
+	res.TabLabel = ""
+	buf.Reset()
+	if err := writeSpawnResult(&buf, res, true); err != nil {
+		t.Fatalf("writeSpawnResult JSON failed: %v", err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw["tab_label"]; ok {
+		t.Fatalf("tab_label must be omitted when empty:\n%s", buf.String())
+	}
+	if raw["tab_id"] != "t-1" {
+		t.Fatalf("tab_id must be present when set:\n%s", buf.String())
+	}
+}
+
+func TestSpawnCallerWorkspaceIDEnv(t *testing.T) {
+	dir := writeSpawnRoleDir(t, `name = "coder"
+default_kind = "claude"
+`)
+
+	t.Run("missing workspace id fails fast", func(t *testing.T) {
+		for _, placementArgs := range [][]string{
+			{"--target", "tab"},
+			{"--tab", "t-1"},
+		} {
+			args := append([]string{"--role", "coder", "--roles-dir", dir}, placementArgs...)
+			code, stdout, stderr := runSpawnEnv(t, "pdk", args, map[string]string{
+				"HERDR_ENV":          "1",
+				"HERDR_WORKSPACE_ID": "",
+			})
+			if code != 1 {
+				t.Fatalf("args %v: exit code = %d, want 1\nstderr:\n%s", placementArgs, code, stderr)
+			}
+			if stdout != "" {
+				t.Fatalf("args %v: expected empty stdout, got:\n%s", placementArgs, stdout)
+			}
+			if !strings.Contains(stderr, "HERDR_WORKSPACE_ID") {
+				t.Fatalf("args %v: stderr %q must mention HERDR_WORKSPACE_ID", placementArgs, stderr)
+			}
+		}
+	})
+
+	t.Run("workspace id reaches tab resolver", func(t *testing.T) {
+		if !herdrAPISnapshotReachable(t) {
+			t.Skip("herdr api snapshot unavailable; skipping live wiring check")
+		}
+		const wsSentinel = "w-pdk-cli-test-missing"
+		const tabSentinel = "pdk-cli-test-missing-tab"
+		code, stdout, stderr := runSpawnEnv(t, "pdk",
+			[]string{"--role", "coder", "--roles-dir", dir, "--tab", tabSentinel},
+			map[string]string{"HERDR_ENV": "1", "HERDR_WORKSPACE_ID": wsSentinel})
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+		}
+		for _, want := range []string{wsSentinel, tabSentinel, "no tab matching"} {
+			if !strings.Contains(stderr, want) {
+				t.Fatalf("stderr %q does not contain %q", stderr, want)
+			}
+		}
+	})
+}
+
+func herdrAPISnapshotReachable(t *testing.T) bool {
+	t.Helper()
+	if _, err := exec.LookPath("herdr"); err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "herdr", "api", "snapshot").Run() == nil
+}
+
+func TestSpawnHelpTextPlacementFlags(t *testing.T) {
+	code, _, stderr := runSpawnCapture(t, "pdk", []string{"-h"})
+	if code != 2 {
+		t.Fatalf("runSpawn exit code = %d, want 2\nstderr:\n%s", code, stderr)
+	}
+	for _, want := range []string{
+		"-target", "placement target: pane (split current pane) or tab (create new tab)",
+		"-tab", "existing tab ID or exact label in current workspace to split",
+		"-tab-label", "display label for new tab (requires --target tab)",
+		"-direction", "split direction: right or down",
+		`(default "pane")`, `(default "right")`,
+		"cannot be combined with --target, --tab, --tab-label, or --direction",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Fatalf("help output missing %q:\n%s", want, stderr)
+		}
 	}
 }
