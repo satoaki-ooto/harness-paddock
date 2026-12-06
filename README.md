@@ -106,8 +106,8 @@ pdk spawn --role coder --dry-run   # prints planned wt/herdr commands with resol
 - `--tab-label` requires `--target tab`; it cannot be combined with `--target pane`, `--tab`, or no `--target` at all.
 - Empty or whitespace-only `--tab` / `--tab-label` values are rejected, as are unknown `--target` / `--direction` values.
 - `--target pane --tab <id|label>` is valid: it splits a pane inside the named tab.
-- `--target tab` and `--tab` require `HERDR_WORKSPACE_ID` (exported by Herdr when `HERDR_ENV=1`); the command fails fast when it is unset or empty. `--tab` resolves strictly inside that workspace — exact `tab_id` match first, then a unique exact `label` match; zero matches, ambiguous labels, and tabs with no panes all fail fast.
-- Every placement mode passes `--cwd <caller CWD>` to Herdr, so new tabs and splits inherit the directory `pdk` was invoked from.
+- `--target tab` and `--tab` require `HERDR_WORKSPACE_ID` (exported by Herdr when `HERDR_ENV=1`); live execution fails fast when it is unset or empty, while `--dry-run` stays offline and prints `<workspace_id>` as a placeholder. `--tab` resolves strictly inside that workspace — exact `tab_id` match first, then a unique exact `label` match; zero matches, ambiguous labels, and tabs with no panes all fail fast.
+- Every non-`--branch` placement mode passes `--cwd <caller CWD>` to Herdr, so new tabs and splits inherit the directory `pdk` was invoked from.
 
 ### Examples
 
@@ -130,7 +130,7 @@ pdk spawn --role coder --target tab --tab-label coder --dry-run
 pdk spawn --role reviewer --tab w1Q:t2 --direction right --dry-run
 ```
 
-Output: text mode prints `tab=<tab_id>` and `tab_label=<label>` (when set) alongside `workspace=`/`pane=`/`agent=`; `--json` emits `tab_id` and `tab_label` fields. Chain `tab_id` from a `--target tab` spawn into a follow-up `--tab <tab_id>` spawn to co-locate companion agents (e.g. `coder` + `reviewer`, `planner` + `tech-lead`) without extra lookups.
+Output: text mode prints `tab=<tab_id>` and `tab_label=<label>` (when set) alongside `workspace=`/`pane=`/`agent=`; `tab_label=` comes last in the line and is terminal-escaped, keeping `key=value` parsing intact even when the label contains spaces. `--json` emits `tab_id` and `tab_label` fields. Chain `tab_id` from a `--target tab` spawn into a follow-up `--tab <tab_id>` spawn to co-locate companion agents (e.g. `coder` + `reviewer`, `planner` + `tech-lead`) without extra lookups.
 
 ## Install
 

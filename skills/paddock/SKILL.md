@@ -69,7 +69,7 @@ pdk spawn --role "<role>" [--kind "<kind>"] [--model "<model>"] [--effort "<effo
 
 ### Placement: dedicated tab or existing tab
 
-By default `pdk spawn` splits the current pane to the right. Use placement flags to organize multi-agent layouts; `--target tab` and `--tab` require `HERDR_WORKSPACE_ID` (exported by Herdr) and fail fast when it is unset:
+By default `pdk spawn` splits the current pane to the right. Use placement flags to organize multi-agent layouts; `--target tab` and `--tab` require `HERDR_WORKSPACE_ID` (exported by Herdr) — live execution fails fast when it is unset or empty, while `--dry-run` stays offline and prints `<workspace_id>` as a placeholder:
 
 ```bash
 # Dedicated tab for this agent (--tab-label optional; omit for Herdr's default label)
@@ -81,7 +81,7 @@ pdk spawn --role "<role>" --tab "<tab-id|label>" [--direction right|down] \
   --task "<self-contained task instructions>" --wait --json
 ```
 
-- Chain tabs for companion agents: `--target tab` output reports `tab_id` (text output: `tab=<id>`; JSON: `tab_id`, plus `tab_label` when set). Pass it to the next spawn, e.g. `pdk spawn --role reviewer --tab <tab_id> --direction right ...`. Typical pairs: `coder` + `reviewer`, `planner` + `tech-lead`.
+- `pdk spawn` reports `tab_id` in every placement mode (text output: `tab=<id>`; JSON: `tab_id`), plus `tab_label` when set — e.g. from `--target tab --tab-label` or an existing `--tab` match. Chain it for companion agents: pass `tab_id` to the next spawn, e.g. `pdk spawn --role reviewer --tab <tab_id> --direction right ...`. Typical pairs: `coder` + `reviewer`, `planner` + `tech-lead`.
 - `--direction` (default `right`) applies to current-pane splits and `--tab` splits; `--target tab` always yields a single root pane.
 - Rules: `--branch` cannot combine with any placement flag (`--target`, `--tab`, `--tab-label`, `--direction` — even explicit defaults); `--target tab` rejects `--tab` and explicit `--direction`; `--tab-label` requires `--target tab`; empty `--tab`/`--tab-label` are rejected. `--target pane --tab <id|label>` is valid.
 - `--tab` resolves inside the current workspace only: exact `tab_id` first, then a unique exact label — ambiguous labels and empty tabs fail fast; prefer `tab_id` when a label matches multiple tabs.
