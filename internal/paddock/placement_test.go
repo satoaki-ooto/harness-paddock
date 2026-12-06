@@ -48,6 +48,7 @@ func TestResolvePlacement(t *testing.T) {
 		{name: "branch with tab target", req: SpawnRequest{Branch: "b", Target: strPtr("tab")}, wantErr: true, wantSub: "--branch"},
 		{name: "branch with tab", req: SpawnRequest{Branch: "b", Tab: strPtr("t")}, wantErr: true, wantSub: "--branch"},
 		{name: "branch with tab label", req: SpawnRequest{Branch: "b", Target: strPtr("tab"), TabLabel: strPtr("l")}, wantErr: true, wantSub: "--branch"},
+		{name: "branch with tab label only", req: SpawnRequest{Branch: "b", TabLabel: strPtr("l")}, wantErr: true, wantSub: "--branch"},
 		{name: "branch with explicit right direction", req: SpawnRequest{Branch: "b", Direction: strPtr("right")}, wantErr: true, wantSub: "--branch"},
 		{name: "branch with down direction", req: SpawnRequest{Branch: "b", Direction: strPtr("down")}, wantErr: true, wantSub: "--branch"},
 		{name: "branch with all placement flags", req: SpawnRequest{Branch: "b", Target: strPtr("tab"), TabLabel: strPtr("l"), Direction: strPtr("down")}, wantErr: true, wantSub: "--branch"},
@@ -55,7 +56,7 @@ func TestResolvePlacement(t *testing.T) {
 		{name: "target tab with tab", req: SpawnRequest{Target: strPtr("tab"), Tab: strPtr("t")}, wantErr: true, wantSub: "--target"},
 		{name: "target tab with explicit right", req: SpawnRequest{Target: strPtr("tab"), Direction: strPtr("right")}, wantErr: true, wantSub: "--target"},
 		{name: "target tab with down", req: SpawnRequest{Target: strPtr("tab"), Direction: strPtr("down")}, wantErr: true, wantSub: "--target"},
-		{name: "target tab with tab label and direction", req: SpawnRequest{Target: strPtr("tab"), Tab: strPtr("t"), Direction: strPtr("down")}, wantErr: true, wantSub: "--target"},
+		{name: "target tab with tab and direction", req: SpawnRequest{Target: strPtr("tab"), Tab: strPtr("t"), Direction: strPtr("down")}, wantErr: true, wantSub: "--target"},
 		{name: "tab label without target", req: SpawnRequest{TabLabel: strPtr("l")}, wantErr: true, wantSub: "--tab-label"},
 		{name: "tab label with explicit pane", req: SpawnRequest{Target: strPtr("pane"), TabLabel: strPtr("l")}, wantErr: true, wantSub: "--tab-label"},
 		{name: "tab label with existing tab", req: SpawnRequest{Tab: strPtr("t"), TabLabel: strPtr("l")}, wantErr: true, wantSub: "--tab-label"},
@@ -251,26 +252,6 @@ func TestEnsureTargetPaneRequiresCallerWorkspace(t *testing.T) {
 			}
 			if errors.Is(err, ErrInvalidPlacement) {
 				t.Fatalf("error must not wrap ErrInvalidPlacement: %v", err)
-			}
-		})
-	}
-}
-
-func TestEnsureTargetPanePlacementStubsNotImplemented(t *testing.T) {
-	plans := map[placementMode]placementPlan{
-		placementNewTab:      {mode: placementNewTab},
-		placementExistingTab: {mode: placementExistingTab, direction: "right", tab: "tab-1"},
-	}
-	for mode, plan := range plans {
-		t.Run(string(mode), func(t *testing.T) {
-			stubRunCmd(t, func(context.Context, string, ...string) ([]byte, error) {
-				t.Error("runCmd called unexpectedly")
-				return nil, errors.New("unexpected runCmd call")
-			})
-			stubFetchSnapshot(t, nil)
-			_, err := ensureTargetPane(context.Background(), SpawnRequest{CWD: "/work", CallerWorkspaceID: "w-1"}, plan)
-			if !errors.Is(err, errPlacementNotImplemented) {
-				t.Fatalf("error = %v, want errPlacementNotImplemented", err)
 			}
 		})
 	}

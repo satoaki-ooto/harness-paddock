@@ -6,10 +6,7 @@ import (
 	"strings"
 )
 
-var (
-	ErrInvalidPlacement        = errors.New("invalid placement")
-	errPlacementNotImplemented = errors.New("placement mode not implemented")
-)
+var ErrInvalidPlacement = errors.New("invalid placement")
 
 type placementMode string
 
