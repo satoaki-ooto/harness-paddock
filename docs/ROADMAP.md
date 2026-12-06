@@ -14,10 +14,11 @@ Informal backlog and future direction for `harness-paddock` (`pdk` / `pdkctl`). 
 ## Candidates (Not Yet Scheduled)
 
 ### 1. Spawn Placement Control (`pane` / `tab` / split direction)
+- **Design Doc**: [docs/design/2026-12-06-spawn-placement-control.md](design/2026-12-06-spawn-placement-control.md)
 - **Problem**: `pdk spawn` currently always splits the current pane horizontally (`herdr pane split --direction right`). Multi-hop or parallel orchestration (e.g., `planner` -> `tech-lead` -> `rs-q1..q4`) quickly crams many panes into a single tab.
 - **Ideas**:
-  - Add placement options to `pdk spawn` (e.g., `--target pane|tab`, `--tab <tab-id|label>`, `--direction right|down`).
-  - Optionally allow a default placement hint in Role TOML (e.g., open heavy or fan-out roles in a dedicated tab).
+  - Add placement primitives to `pdk spawn` (`--target pane|tab`, `--tab <tab-id|label>`, `--tab-label <text>`, `--direction right|down`).
+  - Keep Role TOML free of placement defaults; compose higher-level layouts in a separate declarative launch-layout layer (see #7).
 
 ### 2. Multi-Hop Agent Naming Conventions & Parent-Child Tracking
 - **Problem**: Passing `--name <custom>` (e.g., `rs-q4`) currently bypasses `MakeAgentName(role, paneID)`, dropping both the role identifier and pane suffix and reducing searchability/uniqueness across workspaces.
@@ -52,3 +53,9 @@ Informal backlog and future direction for `harness-paddock` (`pdk` / `pdkctl`). 
 - **Ideas**:
   - Support layered workflow definitions (project `.paddock/workflows/*.md` -> global `~/.config/paddock/workflows/*.md`), mirroring the role lookup model.
   - Add `pdk workflow list` / `pdk workflow get <name>` for inspection and `pdk spawn --workflow <name>` to compose workflow context alongside role instructions and `--task` cleanly, without coupling workflow steps into Role TOML files.
+
+### 7. Declarative Agent Launch Layout & Pre-Allocated Topology
+- **Problem**: Even with `pdk spawn` placement primitives (#1), repeatedly orchestrating structured multi-agent layouts (e.g., `planner` + `tech-lead` side-by-side in one tab, `coder` + `reviewer` per worktree tab) manually via imperative commands puts layout responsibility on the caller. Embedding placement defaults inside Role TOMLs would couple layout to reusable roles and conflict across team topologies.
+- **Ideas**:
+  - Support declarative launch-layout definitions (TOML/YAML, distinct from prompt-level process workflows in #6) that define the agent set, tab/pane topology, and optional pre-allocated panes for `paddock` to launch and track consistently.
+  - Combine with mechanical naming conventions (#2) so both humans and agents can locate and recognize panes/tabs predictably, while keeping `pdk spawn` CLI primitives available for ad-hoc scaling.
