@@ -134,7 +134,7 @@ func TestValidateExtraArgsAllowed(t *testing.T) {
 		{"disjoint flags", "", []string{"--mode", "auto"}, []string{"--permission-mode", "plan"}},
 		{"devin does not reserve unset effort flag in role args", "devin", []string{"--effort", "high"}, nil},
 		{"devin does not reserve unset effort flag in cli args", "devin", nil, []string{"--effort=high"}},
-		{"droid does not reserve unset model or effort flags", "droid", []string{"--model", "x"}, []string{"--effort", "high"}},
+		{"droid does not reserve unset model or effort flags", "droid", []string{"--effort=high"}, []string{"--model=x"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -142,7 +142,11 @@ func TestValidateExtraArgsAllowed(t *testing.T) {
 			if kind == "" {
 				kind = "claude"
 			}
-			if err := ValidateExtraArgs(agentProfiles[kind], tt.roleArgs, tt.cliArgs); err != nil {
+			p, ok := agentProfiles[kind]
+			if !ok {
+				t.Fatalf("unknown agent kind %q", kind)
+			}
+			if err := ValidateExtraArgs(p, tt.roleArgs, tt.cliArgs); err != nil {
 				t.Fatalf("got %v, want nil", err)
 			}
 		})
