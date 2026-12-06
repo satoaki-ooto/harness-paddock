@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -58,6 +59,25 @@ func TestSplitExistingTabPane(t *testing.T) {
 				},
 				Panes: []Pane{
 					{PaneID: "p-b", TabID: "t-b", WorkspaceID: "w-1", Focused: true},
+					{PaneID: "p-a", TabID: "t-a", WorkspaceID: "w-1"},
+				},
+			},
+			plan:         placementPlan{mode: placementExistingTab, direction: "right", tab: "t-a"},
+			wantPane:     "p-a",
+			wantTabID:    "t-a",
+			wantTabLabel: "alpha",
+		},
+		{
+			name: "tab_id wins over multiple tabs sharing the label",
+			snap: Snapshot{
+				Tabs: []Tab{
+					{TabID: "t-b", WorkspaceID: "w-1", Label: "t-a"},
+					{TabID: "t-c", WorkspaceID: "w-1", Label: "t-a"},
+					{TabID: "t-a", WorkspaceID: "w-1", Label: "alpha"},
+				},
+				Panes: []Pane{
+					{PaneID: "p-b", TabID: "t-b", WorkspaceID: "w-1", Focused: true},
+					{PaneID: "p-c", TabID: "t-c", WorkspaceID: "w-1"},
 					{PaneID: "p-a", TabID: "t-a", WorkspaceID: "w-1"},
 				},
 			},
@@ -172,6 +192,7 @@ func TestSplitExistingTabPaneErrors(t *testing.T) {
 		fetchErr   error
 		plan       placementPlan
 		runErr     error
+		runOut     []byte
 		wantSubs   []string
 		wantAbsent []string
 	}{
@@ -239,6 +260,16 @@ func TestSplitExistingTabPaneErrors(t *testing.T) {
 			runErr:   errors.New("herdr pane split: boom"),
 			wantSubs: []string{"boom"},
 		},
+		{
+			name: "malformed pane split output",
+			snap: Snapshot{
+				Tabs:  []Tab{{TabID: "t-1", WorkspaceID: "w-1", Label: "main"}},
+				Panes: []Pane{{PaneID: "p-1", TabID: "t-1", WorkspaceID: "w-1"}},
+			},
+			plan:     placementPlan{mode: placementExistingTab, direction: "right", tab: "t-1"},
+			runOut:   []byte(`{"result":`),
+			wantSubs: []string{"parse herdr pane split output"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -248,10 +279,10 @@ func TestSplitExistingTabPaneErrors(t *testing.T) {
 				stubFetchSnapshot(t, &tt.snap)
 			}
 			stubRunCmd(t, func(context.Context, string, ...string) ([]byte, error) {
-				if tt.runErr == nil {
+				if tt.runErr == nil && tt.runOut == nil {
 					t.Error("runCmd called unexpectedly")
 				}
-				return nil, tt.runErr
+				return tt.runOut, tt.runErr
 			})
 			_, err := splitExistingTabPane(context.Background(), tt.plan, "/work/dir", workspace)
 			if err == nil {
@@ -268,5 +299,48 @@ func TestSplitExistingTabPaneErrors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestExecuteSpawnExistingTabPropagatesTabLabel(t *testing.T) {
+	t.Setenv("HERDR_ENV", "1")
+	const roleTOML = `name = "coder"
+default_kind = "claude"
+`
+	stubFetchSnapshot(t, &Snapshot{
+		Tabs: []Tab{
+			{TabID: "t-rev", WorkspaceID: "w-1", Label: "reviewers"},
+		},
+		Panes: []Pane{
+			{PaneID: "p-rev-1", TabID: "t-rev", WorkspaceID: "w-1"},
+		},
+	})
+	stubRunCmd(t, func(_ context.Context, name string, args ...string) ([]byte, error) {
+		switch {
+		case name == "herdr" && slices.Equal(args, []string{"pane", "split", "--pane", "p-rev-1", "--direction", "right", "--cwd", "/work", "--no-focus"}):
+			return []byte(`{"result":{"pane":{"workspace_id":"w-1","tab_id":"t-rev","pane_id":"p-new"}}}`), nil
+		case name == "herdr" && slices.Equal(args, []string{"agent", "start", "coder-p-new", "--kind", "claude", "--pane", "p-new"}):
+			return []byte(`{}`), nil
+		default:
+			t.Fatalf("unexpected command: %s %v", name, args)
+			return nil, nil
+		}
+	})
+	res, err := Spawn(context.Background(), SpawnRequest{
+		Role:              "coder",
+		RoleSources:       writeSpawnRole(t, roleTOML),
+		Tab:               strPtr("reviewers"),
+		CWD:               "/work",
+		CallerWorkspaceID: "w-1",
+		StateFile:         filepath.Join(t.TempDir(), "state.json"),
+	})
+	if err != nil {
+		t.Fatalf("Spawn failed: %v", err)
+	}
+	if res.WorkspaceID != "w-1" || res.TabID != "t-rev" || res.TabLabel != "reviewers" || res.PaneID != "p-new" {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	if res.AgentName != "coder-p-new" {
+		t.Fatalf("agent name = %q, want %q", res.AgentName, "coder-p-new")
 	}
 }

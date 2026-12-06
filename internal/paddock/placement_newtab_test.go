@@ -113,11 +113,12 @@ func TestParseTabCreateResult(t *testing.T) {
 }
 
 func TestCreateTabPaneRunCmdError(t *testing.T) {
+	wantErr := errors.New("herdr exploded")
 	stubRunCmd(t, func(context.Context, string, ...string) ([]byte, error) {
-		return nil, errors.New("herdr exploded")
+		return nil, wantErr
 	})
-	if _, err := createTabPane(context.Background(), placementPlan{mode: placementNewTab}, "/work", "w-1"); err == nil {
-		t.Fatal("expected error, got nil")
+	if _, err := createTabPane(context.Background(), placementPlan{mode: placementNewTab}, "/work", "w-1"); !errors.Is(err, wantErr) {
+		t.Fatalf("error = %v, want %v", err, wantErr)
 	}
 }
 
