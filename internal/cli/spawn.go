@@ -44,7 +44,7 @@ func parseSpawnFlags(prog string, args []string, stderr io.Writer) (spawnOptions
 	fs.StringVar(&opts.req.Role, "role", "", "role name (required)")
 	fs.StringVar(&opts.req.Branch, "branch", "", "git branch / worktree to open (omit to split current pane)")
 	fs.BoolVar(&opts.req.Create, "create", false, "create a new branch via wt switch --create")
-	fs.StringVar(&opts.req.Kind, "kind", "", "agent kind override (claude, agy, devin, droid, pi, pig, octet)")
+	fs.StringVar(&opts.req.Kind, "kind", "", "agent kind when role has no default_kind (cannot override a pinned default_kind; supported: claude, agy, devin, droid, pi, pig, octet)")
 	fs.StringVar(&opts.req.Model, "model", "", "model override")
 	fs.StringVar(&opts.req.Effort, "effort", "", "effort/thinking/reasoning level override")
 	fs.StringVar(&opts.req.Name, "name", "", "explicit Herdr agent name")
@@ -75,7 +75,7 @@ func writeSpawnResult(w io.Writer, res paddock.SpawnResult, asJSON bool) error {
 	if res.DryRun {
 		fmt.Fprintf(w, "dry-run: role=%s kind=%s launcher=%s\n", res.Role, res.Kind, res.Launcher)
 		for _, c := range res.PlannedCommands {
-			fmt.Fprintf(w, "  $ %s\n", paddock.ShellJoin(c))
+			fmt.Fprintf(w, "  $ %s\n", escapeForTerminal(paddock.ShellJoin(c)))
 		}
 		return nil
 	}

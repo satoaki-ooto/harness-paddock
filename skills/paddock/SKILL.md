@@ -29,7 +29,7 @@ pdk list --agents-only
 ```
 
 - Roles are merged in priority order: project `.paddock/roles/*.toml` -> global `~/.config/paddock/roles/*.toml`.
-- Inspect a role's full instructions with `pdk role get <role>` (or `--instructions-only`).
+- Inspect a role with `pdk role get <role>` — output shows `model`, `effort`, and `extra_args` alongside the instructions (`--instructions-only` prints only the instructions body; `--json` for machine-readable output).
 - Filter active panes/agents with `--workspace <id|label>`, `--worktree <path>`, `--role <role>`, `--kind <kind>`, or `--json`.
 
 ## 2. Spawn a role-assigned agent
@@ -58,11 +58,14 @@ pdk spawn --role "<role>" [--kind "<kind>"] [--model "<model>"] [--effort "<effo
   --wait --json [-- <native-agent-args...>]
 ```
 
-- Use `--dry-run` to preview the exact `wt` / `herdr` commands without mutating state.
+- `--kind` is only for roles without `default_kind`; a role that pins `default_kind` rejects a differing `--kind` (omitted or matching `--kind` is fine). At runtime only `--model` and `--effort` may override role values.
+- Agent arguments resolve in order: model/effort flags -> role `extra_args` (declared in the role TOML) -> CLI args after `--`.
+- `pdk spawn` errors when the same flag name appears in both role `extra_args` and CLI `--` args (repeats on the same side are allowed), and when reserved model/effort flags (`--model`, `--effort`, `--thinking`, `--reasoning` — per kind) appear in either; use `--model`/`--effort` or role `model`/`effort` instead.
+- Use `--dry-run` to preview the exact `wt` / `herdr` commands without mutating state; `<wt_path>` and `<pane_id>` in the output are placeholders resolved at run time.
 - Supported kinds:
   - **Herdr-native (`herdr-agent`)**: `claude`, `agy`, `devin`, `droid`, `pi` — support `--task`, `--wait`, and `herdr agent read`/`prompt`.
   - **Pane-wrapped (`herdr-pane-run`)**: `pig`, `octet` — launched via `herdr pane run`; pass extra flags after `--`.
-- Pass native flags (for example `--mode auto` for `agy`) after `--`.
+- Pass native flags (for example `--mode auto` for `agy`) after `--`. Pass dash-prefixed values in `--flag=value` form (e.g. `--max-turns=-1`) to avoid false duplicate-flag errors; short aliases (e.g. `-m`) are not caught by the reserved-flag guard.
 
 ## 3. Run multiple agents in parallel and wait safely
 

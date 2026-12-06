@@ -167,8 +167,12 @@ func writeRoleSpec(w io.Writer, spec paddock.RoleSpec, opts roleGetOptions) erro
 		_, err := fmt.Fprintln(w, spec.Instructions)
 		return err
 	}
-	_, err := fmt.Fprintf(w, "name: %s\nscope: %s\ndefault_kind: %s\ndescription: %s\npath: %s\n\n%s\n",
-		spec.Name, dashIfEmpty(spec.Scope), dashIfEmpty(spec.DefaultKind), dashIfEmpty(spec.Description), spec.Path, spec.Instructions)
+	extraArgs := "-"
+	if len(spec.ExtraArgs) > 0 {
+		extraArgs = escapeForTerminal(paddock.ShellJoin(spec.ExtraArgs))
+	}
+	_, err := fmt.Fprintf(w, "name: %s\nscope: %s\ndefault_kind: %s\nmodel: %s\neffort: %s\nextra_args: %s\ndescription: %s\npath: %s\n\n%s\n",
+		spec.Name, dashIfEmpty(spec.Scope), dashIfEmpty(spec.DefaultKind), dashIfEmpty(spec.Model), dashIfEmpty(spec.Effort), extraArgs, dashIfEmpty(spec.Description), spec.Path, spec.Instructions)
 	return err
 }
 
