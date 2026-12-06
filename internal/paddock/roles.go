@@ -318,7 +318,7 @@ func parseBasicString(s string, lineNo int) (string, int, error) {
 	}
 	v, err := strconv.Unquote(s[:end+1])
 	if err != nil {
-		return "", 0, fmt.Errorf("line %d: invalid string %s: %w", lineNo, s[:end+1], err)
+		return "", 0, fmt.Errorf("line %d: invalid string %q: %w", lineNo, s[:end+1], err)
 	}
 	return v, end + 1, nil
 }

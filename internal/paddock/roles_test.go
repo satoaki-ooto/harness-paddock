@@ -600,7 +600,7 @@ extra_args = [
 			toml: `name = "\q"
 `,
 			wantLine: 1,
-			wantSubs: []string{`invalid string "\q"`},
+			wantSubs: []string{`invalid string "\"\\q\""`},
 		},
 		{
 			name: "malformed escape in array element",
@@ -610,7 +610,7 @@ extra_args = [
 ]
 `,
 			wantLine: 3,
-			wantSubs: []string{`invalid string "\q"`},
+			wantSubs: []string{`invalid string "\"\\q\""`},
 		},
 		{
 			name: "extra_args given as string",
@@ -699,6 +699,15 @@ model = "b"
 			_, path, err := loadRoleTestFile(t, tt.toml)
 			requireRoleError(t, path, err, tt.wantLine, tt.wantSubs...)
 		})
+	}
+}
+
+func TestLoadRoleFileErrorEscapesControlChars(t *testing.T) {
+	toml := "name = \"r\"\ncustom = \"\x1b\\q\"\n"
+	_, path, err := loadRoleTestFile(t, toml)
+	requireRoleError(t, path, err, 2, "invalid string", `\x1b`)
+	if strings.Contains(err.Error(), "\x1b") {
+		t.Fatalf("error leaks raw control char: %q", err.Error())
 	}
 }
 
