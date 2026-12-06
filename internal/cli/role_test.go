@@ -152,7 +152,14 @@ default_kind = "claude"
 	if code, _, _ := execRoleGet(); code != 2 {
 		t.Fatalf("missing role name: exit code = %d, want 2", code)
 	}
-	if code, _, _ := execRoleGet("ghost", "--roles-dir", dir); code != 1 {
+	if code, _, _ := execRoleGet("--bogus", "x"); code != 2 {
+		t.Fatalf("unknown flag: exit code = %d, want 2", code)
+	}
+	code, _, stderr := execRoleGet("ghost", "--roles-dir", dir)
+	if code != 1 {
 		t.Fatalf("nonexistent role: exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "not found") {
+		t.Fatalf("nonexistent role: stderr missing %q:\n%s", "not found", stderr)
 	}
 }
