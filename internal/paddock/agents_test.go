@@ -1,7 +1,9 @@
 package paddock
 
 import (
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -43,5 +45,110 @@ func TestMakeAgentNameAndShellJoin(t *testing.T) {
 	want := `pig --model claude/sonnet --thinking high 'hello '\''world'\'''`
 	if cmd != want {
 		t.Fatalf("got %q, want %q", cmd, want)
+	}
+}
+
+func TestValidateExtraArgsReservedFlags(t *testing.T) {
+	for kind, p := range agentProfiles {
+		t.Run(kind, func(t *testing.T) {
+			var reserved []string
+			if p.ModelFlag != "" {
+				reserved = append(reserved, p.ModelFlag)
+			}
+			if p.EffortFlag != "" {
+				reserved = append(reserved, p.EffortFlag)
+			}
+			if len(reserved) == 0 {
+				if err := ValidateExtraArgs(p, []string{"--model", "x"}, []string{"--effort", "high"}); err != nil {
+					t.Fatalf("agent %q has no reserved flags, got %v", kind, err)
+				}
+				if err := ValidateExtraArgs(p, []string{"--model", "x"}, []string{"--model", "y"}); !errors.Is(err, ErrDuplicateFlag) {
+					t.Fatalf("got %v, want ErrDuplicateFlag", err)
+				}
+				return
+			}
+			for _, flag := range reserved {
+				for _, tc := range []struct {
+					name     string
+					roleArgs []string
+					cliArgs  []string
+				}{
+					{"role space form", []string{flag, "v"}, nil},
+					{"role equals form", []string{flag + "=v"}, nil},
+					{"cli space form", nil, []string{flag, "v"}},
+					{"cli equals form", nil, []string{flag + "=v"}},
+				} {
+					t.Run(flag+"/"+tc.name, func(t *testing.T) {
+						err := ValidateExtraArgs(p, tc.roleArgs, tc.cliArgs)
+						if !errors.Is(err, ErrReservedFlag) {
+							t.Fatalf("got %v, want ErrReservedFlag", err)
+						}
+					})
+				}
+			}
+		})
+	}
+}
+
+func TestValidateExtraArgsDuplicateFlags(t *testing.T) {
+	p := agentProfiles["claude"]
+	tests := []struct {
+		name     string
+		roleArgs []string
+		cliArgs  []string
+		wantName string
+	}{
+		{"exact flag", []string{"--add-dir", "/a"}, []string{"--add-dir", "/b"}, "--add-dir"},
+		{"equals normalized on role side", []string{"--mode=auto"}, []string{"--mode", "plan"}, "--mode"},
+		{"equals normalized on cli side", []string{"--mode", "auto"}, []string{"--mode=plan"}, "--mode"},
+		{"short flags", []string{"-v"}, []string{"-v"}, "-v"},
+		{"cli args order decides reported flag", []string{"--alpha", "--beta"}, []string{"--beta", "--alpha"}, "--beta"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateExtraArgs(p, tt.roleArgs, tt.cliArgs)
+			if !errors.Is(err, ErrDuplicateFlag) {
+				t.Fatalf("got %v, want ErrDuplicateFlag", err)
+			}
+			if !strings.Contains(err.Error(), `"`+tt.wantName+`"`) {
+				t.Fatalf("got %q, want flag %q in message", err.Error(), tt.wantName)
+			}
+		})
+	}
+}
+
+func TestValidateExtraArgsAllowed(t *testing.T) {
+	tests := []struct {
+		name     string
+		kind     string
+		roleArgs []string
+		cliArgs  []string
+	}{
+		{"same-side repetition in role args", "", []string{"--add-dir", "/a", "--add-dir", "/b"}, nil},
+		{"same-side repetition in cli args", "", nil, []string{"--add-dir", "/a", "--add-dir", "/b"}},
+		{"identical non-flag tokens", "", []string{"foo", "bar"}, []string{"foo", "bar"}},
+		{"bare dash ignored", "", []string{"-"}, []string{"-"}},
+		{"double dash ends flags in role args", "", []string{"--", "--add-dir"}, []string{"--add-dir"}},
+		{"double dash ends flags in cli args", "", []string{"--add-dir"}, []string{"--", "--add-dir"}},
+		{"reserved flags after double dash ignored", "", []string{"--", "--model"}, []string{"--", "--effort"}},
+		{"disjoint flags", "", []string{"--mode", "auto"}, []string{"--permission-mode", "plan"}},
+		{"devin does not reserve unset effort flag in role args", "devin", []string{"--effort", "high"}, nil},
+		{"devin does not reserve unset effort flag in cli args", "devin", nil, []string{"--effort=high"}},
+		{"droid does not reserve unset model or effort flags", "droid", []string{"--effort=high"}, []string{"--model=x"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			kind := tt.kind
+			if kind == "" {
+				kind = "claude"
+			}
+			p, ok := agentProfiles[kind]
+			if !ok {
+				t.Fatalf("unknown agent kind %q", kind)
+			}
+			if err := ValidateExtraArgs(p, tt.roleArgs, tt.cliArgs); err != nil {
+				t.Fatalf("got %v, want nil", err)
+			}
+		})
 	}
 }
