@@ -65,7 +65,7 @@ pdk spawn --role "<role>" [--kind "<kind>"] [--model "<model>"] [--effort "<effo
 - Supported kinds:
   - **Herdr-native (`herdr-agent`)**: `claude`, `agy`, `devin`, `droid`, `pi` — support `--task`, `--wait`, and `herdr agent read`/`prompt`.
   - **Pane-wrapped (`herdr-pane-run`)**: `pig`, `octet` — launched via `herdr pane run`; pass extra flags after `--`.
-- Pass native flags (for example `--mode auto` for `agy`) after `--`.
+- Pass native flags (for example `--mode auto` for `agy`) after `--`. Pass dash-prefixed values in `--flag=value` form (e.g. `--max-turns=-1`) to avoid false duplicate-flag errors; short aliases (e.g. `-m`) are not caught by the reserved-flag guard.
 
 ## 3. Run multiple agents in parallel and wait safely
 

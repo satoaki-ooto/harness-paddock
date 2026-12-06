@@ -84,7 +84,7 @@ pdk spawn --role coder --dry-run   # prints planned wt/herdr commands with resol
 ### Known limitations & security
 
 - **Dash-leading values**: a value token starting with `-` (e.g. `-1`) is scanned as a flag name and can trigger false duplicate-flag errors. Use `--flag=value` form instead (e.g. `--max-turns=-1`).
-- **`--` inside `extra_args`**: a literal `--` stops flag scanning; tokens at and after it are treated as positional and skip duplicate/reserved checks.
+- **`--` inside `extra_args`**: a literal `--` stops flag scanning; tokens at and after it are treated as positional and skip duplicate/reserved checks. CLI trailing args are concatenated after role `extra_args`, so a `--` in `extra_args` also makes the target agent CLI treat trailing CLI flags as positional.
 - **Short aliases**: the reserved-flag guard only recognizes the long flags (`--model`, `--effort`, `--thinking`, `--reasoning`); short aliases such as `-m` are not detected.
 - **Untrusted repositories**: `.paddock/roles/*.toml` in a cloned repo can declare arbitrary `extra_args`. Run `pdk` inside a process-level sandbox (e.g. `nono`) when working on untrusted repositories.
 
