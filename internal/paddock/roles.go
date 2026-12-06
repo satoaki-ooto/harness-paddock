@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 type RoleSpec struct {
@@ -142,30 +143,53 @@ func loadRoleFile(path, scope string) (RoleSpec, error) {
 	if err != nil {
 		return RoleSpec{}, fmt.Errorf("read role file %s: %w", path, err)
 	}
-	kv, err := parseFlatTOML(string(data))
+	kv, err := parseRoleTOML(string(data))
 	if err != nil {
 		return RoleSpec{}, fmt.Errorf("parse role file %s: %w", path, err)
 	}
-	name := kv["name"]
+	str := func(key string) string {
+		if v, ok := kv[key]; ok && v.kind == tomlString {
+			return v.str
+		}
+		return ""
+	}
+	name := str("name")
 	if name == "" {
 		name = strings.TrimSuffix(filepath.Base(path), ".toml")
 	}
 	return RoleSpec{
 		Name:         name,
 		Scope:        scope,
-		Description:  kv["description"],
-		DefaultKind:  kv["default_kind"],
-		Model:        kv["model"],
-		Effort:       kv["effort"],
-		Instructions: kv["instructions"],
+		Description:  str("description"),
+		DefaultKind:  str("default_kind"),
+		Model:        str("model"),
+		Effort:       str("effort"),
+		Instructions: str("instructions"),
 		Path:         path,
 	}, nil
 }
 
-// deliberate: supports flat TOML string and multiline basic string keys without external deps.
-// Switch to a full TOML parser if nested tables or arrays are added later.
-func parseFlatTOML(src string) (map[string]string, error) {
-	kv := make(map[string]string)
+type tomlValueKind int
+
+const (
+	tomlString tomlValueKind = iota
+	tomlStringArray
+)
+
+type tomlValue struct {
+	kind tomlValueKind
+	str  string
+	list []string
+	line int // 1-based line number of the key
+}
+
+// deliberate: flat TOML only, no external deps — string values ("..." and
+// """...""") plus string arrays ([...] of "..." elements). The two string
+// forms differ: "..." unescapes via strconv.Unquote while """...""" joins raw
+// lines. Switch to a full TOML parser if nested tables, other TOML types, or
+// spec-exact semantics are needed.
+func parseRoleTOML(src string) (map[string]tomlValue, error) {
+	kv := make(map[string]tomlValue)
 	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
 	for i := 0; i < len(lines); i++ {
 		trimmed := strings.TrimSpace(lines[i])
@@ -174,7 +198,10 @@ func parseFlatTOML(src string) (map[string]string, error) {
 		}
 		key, val, nextIdx, err := parseTOMLEntry(lines, i)
 		if err != nil {
-			return nil, fmt.Errorf("line %d: %w", i+1, err)
+			return nil, err
+		}
+		if _, dup := kv[key]; dup {
+			return nil, fmt.Errorf("line %d: duplicate key %q", val.line, key)
 		}
 		kv[key] = val
 		i = nextIdx
@@ -182,30 +209,66 @@ func parseFlatTOML(src string) (map[string]string, error) {
 	return kv, nil
 }
 
-func parseTOMLEntry(lines []string, idx int) (string, string, int, error) {
+func parseTOMLEntry(lines []string, idx int) (string, tomlValue, int, error) {
 	key, rawVal, ok := strings.Cut(lines[idx], "=")
 	if !ok {
-		return "", "", idx, fmt.Errorf("expected key = value")
+		return "", tomlValue{}, idx, fmt.Errorf("line %d: expected key = value", idx+1)
 	}
 	key = strings.TrimSpace(key)
-	rawVal = strings.TrimSpace(rawVal)
-	if strings.HasPrefix(rawVal, `"""`) {
-		val, endIdx, err := parseMultilineString(lines, idx, rawVal[3:])
-		return key, val, endIdx, err
+	if key == "" {
+		return "", tomlValue{}, idx, fmt.Errorf("line %d: empty key", idx+1)
 	}
-	val, err := parseInlineString(rawVal)
-	return key, val, idx, err
+	val, nextIdx, err := parseTOMLValue(lines, idx, strings.TrimSpace(rawVal))
+	if err != nil {
+		return "", tomlValue{}, idx, err
+	}
+	return key, val, nextIdx, nil
 }
 
-func parseInlineString(raw string) (string, error) {
-	if strings.HasPrefix(raw, `"`) {
-		end := findClosingQuote(raw)
-		if end < 0 {
-			return "", fmt.Errorf("unterminated string")
-		}
-		return strconv.Unquote(raw[:end+1])
+func parseTOMLValue(lines []string, idx int, rawVal string) (tomlValue, int, error) {
+	val := tomlValue{line: idx + 1}
+	endIdx := idx
+	var err error
+	switch {
+	case strings.HasPrefix(rawVal, `"""`):
+		val.str, endIdx, err = parseMultilineString(lines, idx, rawVal[3:])
+		val.kind = tomlString
+	case strings.HasPrefix(rawVal, "["):
+		val.list, endIdx, err = parseStringArray(lines, idx, rawVal[1:])
+		val.kind = tomlStringArray
+	case strings.HasPrefix(rawVal, `"`):
+		val.str, err = parseInlineString(rawVal, idx+1)
+		val.kind = tomlString
+	default:
+		err = fmt.Errorf("line %d: expected string or array value, got %q", idx+1, rawVal)
 	}
-	return "", fmt.Errorf("expected quoted string value, got %q", raw)
+	if err != nil {
+		return tomlValue{}, idx, err
+	}
+	return val, endIdx, nil
+}
+
+func parseInlineString(raw string, lineNo int) (string, error) {
+	s, n, err := parseBasicString(raw, lineNo)
+	if err != nil {
+		return "", err
+	}
+	if err := checkLineTrailing(raw[n:], lineNo); err != nil {
+		return "", err
+	}
+	return s, nil
+}
+
+func parseBasicString(s string, lineNo int) (string, int, error) {
+	end := findClosingQuote(s)
+	if end < 0 {
+		return "", 0, fmt.Errorf("line %d: unterminated string", lineNo)
+	}
+	v, err := strconv.Unquote(s[:end+1])
+	if err != nil {
+		return "", 0, fmt.Errorf("line %d: %w", lineNo, err)
+	}
+	return v, end + 1, nil
 }
 
 func findClosingQuote(s string) int {
@@ -226,8 +289,19 @@ func findClosingQuote(s string) int {
 	return -1
 }
 
+func checkLineTrailing(s string, lineNo int) error {
+	rest := strings.TrimSpace(s)
+	if rest == "" || strings.HasPrefix(rest, "#") {
+		return nil
+	}
+	return fmt.Errorf("line %d: unexpected trailing token %q", lineNo, rest)
+}
+
 func parseMultilineString(lines []string, startIdx int, firstRest string) (string, int, error) {
-	if before, _, ok := strings.Cut(firstRest, `"""`); ok {
+	if before, after, ok := strings.Cut(firstRest, `"""`); ok {
+		if err := checkLineTrailing(after, startIdx+1); err != nil {
+			return "", startIdx, err
+		}
 		return before, startIdx, nil
 	}
 	var buf []string
@@ -235,13 +309,76 @@ func parseMultilineString(lines []string, startIdx int, firstRest string) (strin
 		buf = append(buf, firstRest)
 	}
 	for i := startIdx + 1; i < len(lines); i++ {
-		if before, _, ok := strings.Cut(lines[i], `"""`); ok {
+		if before, after, ok := strings.Cut(lines[i], `"""`); ok {
 			if before != "" {
 				buf = append(buf, before)
+			}
+			if err := checkLineTrailing(after, i+1); err != nil {
+				return "", i, err
 			}
 			return strings.Join(buf, "\n"), i, nil
 		}
 		buf = append(buf, lines[i])
 	}
-	return "", startIdx, fmt.Errorf("unterminated multiline string")
+	return "", startIdx, fmt.Errorf("line %d: unterminated multiline string", startIdx+1)
+}
+
+// deliberate: line-oriented state machine; kept branchy so every error can
+// report the exact 1-based line of the offending token without a token buffer.
+func parseStringArray(lines []string, startIdx int, firstRest string) ([]string, int, error) {
+	var elems []string
+	expectElem := true
+	rest := firstRest
+	for i := startIdx; i < len(lines); i++ {
+		lineNo := i + 1
+		if i > startIdx {
+			rest = lines[i]
+		}
+		for {
+			rest = strings.TrimLeftFunc(rest, unicode.IsSpace)
+			if rest == "" || rest[0] == '#' {
+				break
+			}
+			if rest[0] == ']' {
+				return elems, i, checkLineTrailing(rest[1:], lineNo)
+			}
+			if rest[0] == ',' {
+				if expectElem {
+					return nil, i, fmt.Errorf("line %d: unexpected ',' in array", lineNo)
+				}
+				expectElem = true
+				rest = rest[1:]
+				continue
+			}
+			if !expectElem {
+				return nil, i, fmt.Errorf("line %d: expected ',' or ']' in array", lineNo)
+			}
+			elem, remaining, err := parseArrayElement(rest, lineNo)
+			if err != nil {
+				return nil, i, err
+			}
+			elems = append(elems, elem)
+			rest = remaining
+			expectElem = false
+		}
+	}
+	return nil, startIdx, fmt.Errorf("line %d: unterminated array", startIdx+1)
+}
+
+func parseArrayElement(rest string, lineNo int) (string, string, error) {
+	switch rest[0] {
+	case '"':
+		if strings.HasPrefix(rest, `"""`) {
+			return "", "", fmt.Errorf("line %d: multiline strings are not allowed in arrays", lineNo)
+		}
+		s, n, err := parseBasicString(rest, lineNo)
+		if err != nil {
+			return "", "", err
+		}
+		return s, rest[n:], nil
+	case '\'':
+		return "", "", fmt.Errorf("line %d: single-quoted strings are not supported", lineNo)
+	default:
+		return "", "", fmt.Errorf("line %d: expected string element in array", lineNo)
+	}
 }
