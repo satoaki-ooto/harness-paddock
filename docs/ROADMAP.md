@@ -59,3 +59,9 @@ Informal backlog and future direction for `harness-paddock` (`pdk` / `pdkctl`). 
 - **Ideas**:
   - Support declarative launch-layout definitions (TOML/YAML, distinct from prompt-level process workflows in #6) that define the agent set, tab/pane topology, and optional pre-allocated panes for `paddock` to launch and track consistently.
   - Combine with mechanical naming conventions (#2) so both humans and agents can locate and recognize panes/tabs predictably, while keeping `pdk spawn` CLI primitives available for ad-hoc scaling.
+
+### 8. Project-Scoped Decision & Nit Memory
+- **Problem**: During multi-agent orchestration, non-blocking `reviewer` nits and mid-phase `tech-lead` micro-decisions (e.g., pulling a small change into Phase 1 to eliminate a Phase 2 merge conflict) live only inside ephemeral child-agent scrollback. Once panes are closed, downstream `coder`s and PR reviewers lose that context.
+- **Ideas**:
+  - Maintain a lightweight, project- or milestone-scoped memory layer (separate from live pane state in `state.json`) for recording deferred nits, micro-decisions, and cross-phase handoff notes.
+  - Surface relevant project memory automatically to newly spawned `coder`, `reviewer`, and `coordinator` sessions.
