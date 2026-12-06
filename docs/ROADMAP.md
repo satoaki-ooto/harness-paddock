@@ -63,3 +63,10 @@ Informal backlog and future direction for `harness-paddock` (`pdk` / `pdkctl`). 
 - **Ideas**:
   - Maintain a lightweight, project- or milestone-scoped memory layer (separate from live pane state in `state.json`) for recording deferred nits, micro-decisions, and cross-phase handoff notes.
   - Surface relevant project memory automatically to newly spawned `coder`, `reviewer`, and `coordinator` sessions.
+
+### 9. Command Code (`commandcode`) Agent Support
+- **Problem**: `paddock` currently supports `claude`, `agy`, `devin`, `droid`, `pi`, `pig`, and `octet`, but does not include Command Code (`commandcode` / `cmd`), preventing teams from assigning Command Code to roles or spawning it via `pdk spawn`.
+- **Ideas**:
+  - Register `commandcode` in `agentProfiles` (`internal/paddock/agents.go`) with `Binary: "commandcode"`, `ModelFlag: "--model"`, and `EffortFlag: "--effort"`.
+  - Start with `HerdrNative: false` (pane command launch, matching `pig` and `octet`) until `herdr agent start --kind` adds native `commandcode` support, then promote to `HerdrNative: true` if appropriate.
+  - Document compatible `extra_args` options (e.g., `--permission-mode`, `--trust`, `--plan`, `--skip-onboarding`) and update CLI help, README, `AGENTS.md`, and the `paddock` skill.
