@@ -25,4 +25,4 @@ Development and operational rules for `harness-paddock` (binaries: `pdk` / `pdkc
   mise run build
   mise run ci
   ```
-- Define roles in `.paddock/roles/<name>.toml` (or `~/.config/paddock/roles/<name>.toml`) with `name`, `description`, `default_kind`, `instructions`, and optional `model` / `effort`.
+- Define roles in `.paddock/roles/<name>.toml` (or `~/.config/paddock/roles/<name>.toml`) with `name`, `description`, `default_kind`, `instructions`, and optional `model` / `effort` / `extra_args` (string array; requires `default_kind` when non-empty). A set `default_kind` cannot be overridden by `pdk spawn --kind` — only `--model` / `--effort` may be overridden at runtime.
