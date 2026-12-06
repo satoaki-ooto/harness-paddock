@@ -1,8 +1,14 @@
 package paddock
 
 import (
+	"errors"
 	"fmt"
 	"strings"
+)
+
+var (
+	ErrReservedFlag  = errors.New("reserved flag")
+	ErrDuplicateFlag = errors.New("duplicate flag across role extra_args and CLI args")
 )
 
 type AgentProfile struct {
@@ -46,6 +52,60 @@ func BuildAgentArgs(p AgentProfile, model, effort string, extra []string) ([]str
 		args = append(args, p.EffortFlag, effort)
 	}
 	return append(args, extra...), nil
+}
+
+// ValidateExtraArgs checks reserved flags in roleArgs, reserved flags in cliArgs,
+// then cross-boundary duplicate flags (scanned in cliArgs order), returning the first conflict or nil.
+func ValidateExtraArgs(p AgentProfile, roleArgs, cliArgs []string) error {
+	reserved := make(map[string]bool, 2)
+	if p.ModelFlag != "" {
+		reserved[p.ModelFlag] = true
+	}
+	if p.EffortFlag != "" {
+		reserved[p.EffortFlag] = true
+	}
+
+	roleNames := flagNames(roleArgs)
+	for _, name := range roleNames {
+		if reserved[name] {
+			return fmt.Errorf("%w %q in %s for agent %q: use pdk --model/--effort or role model/effort instead", ErrReservedFlag, name, "role extra_args", p.Kind)
+		}
+	}
+
+	cliNames := flagNames(cliArgs)
+	for _, name := range cliNames {
+		if reserved[name] {
+			return fmt.Errorf("%w %q in %s for agent %q: use pdk --model/--effort or role model/effort instead", ErrReservedFlag, name, "CLI args", p.Kind)
+		}
+	}
+
+	roleSet := make(map[string]bool, len(roleNames))
+	for _, name := range roleNames {
+		roleSet[name] = true
+	}
+	for _, name := range cliNames {
+		if roleSet[name] {
+			return fmt.Errorf("%w: %q appears in both role extra_args and CLI args; pass it on one side only", ErrDuplicateFlag, name)
+		}
+	}
+	return nil
+}
+
+func flagNames(args []string) []string {
+	var names []string
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		if a == "-" || !strings.HasPrefix(a, "-") {
+			continue
+		}
+		if i := strings.IndexByte(a, '='); i >= 0 {
+			a = a[:i]
+		}
+		names = append(names, a)
+	}
+	return names
 }
 
 func MakeAgentName(role, paneID string) string {
