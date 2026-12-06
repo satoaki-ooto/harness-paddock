@@ -2,15 +2,13 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
+	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"paddock/internal/paddock"
 )
@@ -556,17 +554,56 @@ func TestWriteSpawnResultJSONTabFields(t *testing.T) {
 	}
 }
 
+// writeFakeHerdr installs a stub `herdr` executable that only answers
+// `api snapshot` with a fixed snapshot; every other invocation fails so live
+// spawn tests can never touch a real Herdr session. Invocations are appended
+// to <dir>/herdr.log so tests can prove the stub was (or was not) called.
+func writeFakeHerdr(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "herdr.log")
+	script := fmt.Sprintf(`#!/bin/sh
+echo "herdr $*" >> '%s'
+if [ "$1" = "api" ] && [ "$2" = "snapshot" ]; then
+	printf '%%s\n' '{"result":{"snapshot":{"workspaces":[{"workspace_id":"ws-test-caller","label":"test","active_tab_id":"ws-test-caller:t1"}],"tabs":[{"tab_id":"ws-test-caller:t1","workspace_id":"ws-test-caller","label":"main"}],"panes":[{"pane_id":"ws-test-caller:p1","tab_id":"ws-test-caller:t1","workspace_id":"ws-test-caller"}],"agents":[]}}}'
+	exit 0
+fi
+echo "fake herdr: unexpected invocation: $*" >&2
+exit 1
+`, logPath)
+	path := filepath.Join(dir, "herdr")
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func fakeHerdrLog(t *testing.T, dir string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "herdr.log"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return ""
+		}
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
 func TestSpawnCallerWorkspaceIDEnv(t *testing.T) {
 	dir := writeSpawnRoleDir(t, `name = "coder"
 default_kind = "claude"
 `)
+	fakeBin := writeFakeHerdr(t)
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	stateFile := filepath.Join(t.TempDir(), "state.json")
 
 	t.Run("missing workspace id fails fast", func(t *testing.T) {
 		for _, placementArgs := range [][]string{
 			{"--target", "tab"},
 			{"--tab", "t-1"},
 		} {
-			args := append([]string{"--role", "coder", "--roles-dir", dir}, placementArgs...)
+			args := append([]string{"--role", "coder", "--roles-dir", dir, "--state-file", stateFile}, placementArgs...)
 			code, stdout, stderr := runSpawnEnv(t, "pdk", args, map[string]string{
 				"HERDR_ENV":          "1",
 				"HERDR_WORKSPACE_ID": "",
@@ -581,36 +618,34 @@ default_kind = "claude"
 				t.Fatalf("args %v: stderr %q must mention HERDR_WORKSPACE_ID", placementArgs, stderr)
 			}
 		}
+		if log := fakeHerdrLog(t, fakeBin); log != "" {
+			t.Fatalf("fail-fast must happen before any herdr call, got log:\n%s", log)
+		}
 	})
 
 	t.Run("workspace id reaches tab resolver", func(t *testing.T) {
-		if !herdrAPISnapshotReachable(t) {
-			t.Skip("herdr api snapshot unavailable; skipping live wiring check")
-		}
-		const wsSentinel = "w-pdk-cli-test-missing"
-		const tabSentinel = "pdk-cli-test-missing-tab"
-		code, stdout, stderr := runSpawnEnv(t, "pdk",
-			[]string{"--role", "coder", "--roles-dir", dir, "--tab", tabSentinel},
-			map[string]string{"HERDR_ENV": "1", "HERDR_WORKSPACE_ID": wsSentinel})
+		const wsSentinel = "ws-test-caller"
+		const tabSentinel = "nonexistent-tab"
+		args := []string{"--role", "coder", "--roles-dir", dir, "--state-file", stateFile, "--tab", tabSentinel}
+		code, stdout, stderr := runSpawnEnv(t, "pdk", args, map[string]string{
+			"HERDR_ENV":          "1",
+			"HERDR_WORKSPACE_ID": wsSentinel,
+		})
 		if code != 1 {
 			t.Fatalf("exit code = %d, want 1\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+		}
+		if stdout != "" {
+			t.Fatalf("expected empty stdout, got:\n%s", stdout)
 		}
 		for _, want := range []string{wsSentinel, tabSentinel, "no tab matching"} {
 			if !strings.Contains(stderr, want) {
 				t.Fatalf("stderr %q does not contain %q", stderr, want)
 			}
 		}
+		if log := fakeHerdrLog(t, fakeBin); !strings.Contains(log, "herdr api snapshot") {
+			t.Fatalf("expected stub herdr api snapshot call, got log:\n%s", log)
+		}
 	})
-}
-
-func herdrAPISnapshotReachable(t *testing.T) bool {
-	t.Helper()
-	if _, err := exec.LookPath("herdr"); err != nil {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return exec.CommandContext(ctx, "herdr", "api", "snapshot").Run() == nil
 }
 
 func TestSpawnHelpTextPlacementFlags(t *testing.T) {
@@ -620,7 +655,7 @@ func TestSpawnHelpTextPlacementFlags(t *testing.T) {
 	}
 	for _, want := range []string{
 		"-target", "placement target: pane (split current pane) or tab (create new tab)",
-		"-tab", "existing tab ID or exact label in current workspace to split",
+		"-tab string", "existing tab ID or exact label in current workspace to split",
 		"-tab-label", "display label for new tab (requires --target tab)",
 		"-direction", "split direction: right or down",
 		`(default "pane")`, `(default "right")`,
