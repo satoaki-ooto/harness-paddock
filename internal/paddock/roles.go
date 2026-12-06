@@ -193,7 +193,7 @@ func validateRoleValues(kv map[string]tomlValue) error {
 	if v.kind != tomlStringArray {
 		return fmt.Errorf("line %d: key %q expects string array", v.line, "extra_args")
 	}
-	if len(v.list) > 0 && kv["default_kind"].str == "" {
+	if len(v.list) > 0 && strings.TrimSpace(kv["default_kind"].str) == "" {
 		return fmt.Errorf("line %d: extra_args requires default_kind to be set", v.line)
 	}
 	return nil
@@ -248,11 +248,33 @@ func parseTOMLEntry(lines []string, idx int) (string, tomlValue, int, error) {
 	if key == "" {
 		return "", tomlValue{}, idx, fmt.Errorf("line %d: empty key", idx+1)
 	}
+	if !isBareKey(key) {
+		return "", tomlValue{}, idx, fmt.Errorf("line %d: invalid key %q (only bare keys [A-Za-z0-9_-] are supported)", idx+1, key)
+	}
 	val, nextIdx, err := parseTOMLValue(lines, idx, strings.TrimSpace(rawVal))
 	if err != nil {
 		return "", tomlValue{}, idx, err
 	}
 	return key, val, nextIdx, nil
+}
+
+// isBareKey reports whether s consists solely of [A-Za-z0-9_-], the only
+// characters TOML allows in a bare key. Quoted or dotted keys would otherwise
+// be stored under a different name and silently ignored as unknown keys.
+func isBareKey(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '_' && c != '-' &&
+			(c < '0' || c > '9') &&
+			(c < 'A' || c > 'Z') &&
+			(c < 'a' || c > 'z') {
+			return false
+		}
+	}
+	return true
 }
 
 func parseTOMLValue(lines []string, idx int, rawVal string) (tomlValue, int, error) {
@@ -328,29 +350,54 @@ func checkLineTrailing(s string, lineNo int) error {
 }
 
 func parseMultilineString(lines []string, startIdx int, firstRest string) (string, int, error) {
-	if before, after, ok := strings.Cut(firstRest, `"""`); ok {
-		if err := checkLineTrailing(after, startIdx+1); err != nil {
-			return "", startIdx, err
-		}
-		return before, startIdx, nil
+	content, ok, err := findMultilineClose(firstRest, startIdx+1)
+	if err != nil {
+		return "", startIdx, err
+	}
+	if ok {
+		return content, startIdx, nil
 	}
 	var buf []string
 	if firstRest != "" {
 		buf = append(buf, firstRest)
 	}
 	for i := startIdx + 1; i < len(lines); i++ {
-		if before, after, ok := strings.Cut(lines[i], `"""`); ok {
-			if before != "" {
-				buf = append(buf, before)
-			}
-			if err := checkLineTrailing(after, i+1); err != nil {
-				return "", i, err
-			}
-			return strings.Join(buf, "\n"), i, nil
+		content, ok, err := findMultilineClose(lines[i], i+1)
+		if err != nil {
+			return "", i, err
 		}
-		buf = append(buf, lines[i])
+		if !ok {
+			buf = append(buf, lines[i])
+			continue
+		}
+		if content != "" {
+			buf = append(buf, content)
+		}
+		return strings.Join(buf, "\n"), i, nil
 	}
 	return "", startIdx, fmt.Errorf("line %d: unterminated multiline string", startIdx+1)
+}
+
+// findMultilineClose reports whether s holds the closing """ delimiter and
+// returns the content before it. TOML allows 1-2 literal quotes just inside
+// the close, so the delimiter is the last 3 quotes of a run of 3-5; a longer
+// run is invalid. Only whitespace or a comment may follow the delimiter.
+func findMultilineClose(s string, lineNo int) (string, bool, error) {
+	i := strings.Index(s, `"""`)
+	if i < 0 {
+		return "", false, nil
+	}
+	n := 3
+	for i+n < len(s) && s[i+n] == '"' {
+		n++
+	}
+	if n > 5 {
+		return "", false, fmt.Errorf("line %d: too many consecutive quotes in multiline string", lineNo)
+	}
+	if err := checkLineTrailing(s[i+n:], lineNo); err != nil {
+		return "", false, err
+	}
+	return s[:i+n-3], true, nil
 }
 
 // deliberate: line-oriented state machine; kept branchy so every error can

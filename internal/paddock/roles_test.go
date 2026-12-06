@@ -303,10 +303,96 @@ line2
 			},
 		},
 		{
+			name: "multiline close same line with one literal quote",
+			toml: `instructions = """a""""
+`,
+			check: func(t *testing.T, spec RoleSpec) {
+				if spec.Instructions != `a"` {
+					t.Fatalf("Instructions = %q", spec.Instructions)
+				}
+			},
+		},
+		{
+			name: "multiline close same line with one literal quote and comment",
+			toml: `instructions = """a"""" # note
+`,
+			check: func(t *testing.T, spec RoleSpec) {
+				if spec.Instructions != `a"` {
+					t.Fatalf("Instructions = %q", spec.Instructions)
+				}
+			},
+		},
+		{
+			name: "multiline close same line with two literal quotes",
+			toml: `instructions = """a"""""
+`,
+			check: func(t *testing.T, spec RoleSpec) {
+				if spec.Instructions != `a""` {
+					t.Fatalf("Instructions = %q", spec.Instructions)
+				}
+			},
+		},
+		{
+			name: "multiline close same line with two literal quotes and comment",
+			toml: `instructions = """a""""" # note
+`,
+			check: func(t *testing.T, spec RoleSpec) {
+				if spec.Instructions != `a""` {
+					t.Fatalf("Instructions = %q", spec.Instructions)
+				}
+			},
+		},
+		{
+			name: "multiline close on later line with one literal quote",
+			toml: `instructions = """
+a""""
+`,
+			check: func(t *testing.T, spec RoleSpec) {
+				if spec.Instructions != `a"` {
+					t.Fatalf("Instructions = %q", spec.Instructions)
+				}
+			},
+		},
+		{
+			name: "multiline close on later line with one literal quote and comment",
+			toml: `instructions = """
+a"""" # note
+`,
+			check: func(t *testing.T, spec RoleSpec) {
+				if spec.Instructions != `a"` {
+					t.Fatalf("Instructions = %q", spec.Instructions)
+				}
+			},
+		},
+		{
+			name: "multiline close on later line with two literal quotes",
+			toml: `instructions = """
+a"""""
+`,
+			check: func(t *testing.T, spec RoleSpec) {
+				if spec.Instructions != `a""` {
+					t.Fatalf("Instructions = %q", spec.Instructions)
+				}
+			},
+		},
+		{
+			name: "multiline close on later line with two literal quotes and comment",
+			toml: `instructions = """
+a""""" # note
+`,
+			check: func(t *testing.T, spec RoleSpec) {
+				if spec.Instructions != `a""` {
+					t.Fatalf("Instructions = %q", spec.Instructions)
+				}
+			},
+		},
+		{
 			name: "unknown scalar and array keys are ignored",
 			toml: `name = "r"
 default_kind = "claude"
 custom_scalar = "anything"
+custom_key-2 = "underscore dash digits"
+dash-key_9 = "more"
 custom_flags = ["--x", "a b", "# not a comment inside string"]
 extra_args = ["--a"]
 `,
@@ -456,6 +542,38 @@ text
 			wantSubs: []string{`unexpected trailing token "junk"`},
 		},
 		{
+			name: "six consecutive quotes after multiline content",
+			toml: `instructions = """a""""""
+`,
+			wantLine: 1,
+			wantSubs: []string{"too many consecutive quotes"},
+		},
+		{
+			name: "six consecutive quotes on multiline closing line",
+			toml: `instructions = """
+a
+""""""
+`,
+			wantLine: 3,
+			wantSubs: []string{"too many consecutive quotes"},
+		},
+		{
+			name: "trailing token after four quote multiline close",
+			toml: `instructions = """a"""" junk
+`,
+			wantLine: 1,
+			wantSubs: []string{`unexpected trailing token "junk"`},
+		},
+		{
+			name: "trailing token after four quote close on later line",
+			toml: `instructions = """
+a
+"""" junk
+`,
+			wantLine: 3,
+			wantSubs: []string{`unexpected trailing token "junk"`},
+		},
+		{
 			name: "unterminated array reports opening bracket line",
 			toml: `name = "r"
 default_kind = "claude"
@@ -540,6 +658,41 @@ model = "b"
 			wantLine: 1,
 			wantSubs: []string{"empty key"},
 		},
+		{
+			name: "double-quoted key",
+			toml: `"extra_args" = ["--a"]
+`,
+			wantLine: 1,
+			wantSubs: []string{"invalid key"},
+		},
+		{
+			name: "single-quoted key",
+			toml: `'extra_args' = ["--a"]
+`,
+			wantLine: 1,
+			wantSubs: []string{"invalid key"},
+		},
+		{
+			name: "dotted key",
+			toml: `extra_args.x = ["--a"]
+`,
+			wantLine: 1,
+			wantSubs: []string{"invalid key"},
+		},
+		{
+			name: "key containing space",
+			toml: `extra args = "x"
+`,
+			wantLine: 1,
+			wantSubs: []string{"invalid key"},
+		},
+		{
+			name: "quoted key containing equals sign",
+			toml: `"a=b" = "x"
+`,
+			wantLine: 1,
+			wantSubs: []string{"invalid key"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -566,6 +719,14 @@ extra_args = ["--a"]
 			name: "default_kind explicitly empty",
 			toml: `name = "r"
 default_kind = ""
+extra_args = ["--a"]
+`,
+			wantLine: 3,
+		},
+		{
+			name: "default_kind whitespace only",
+			toml: `name = "r"
+default_kind = "   "
 extra_args = ["--a"]
 `,
 			wantLine: 3,
