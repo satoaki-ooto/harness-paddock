@@ -31,11 +31,18 @@ type SpawnRequest struct {
 	RoleSources []RoleSource
 	StateFile   string
 	CWD         string
+	Target      *string
+	Tab         *string
+	TabLabel    *string
+	Direction   *string
+	// From HERDR_WORKSPACE_ID; not a targeting override.
+	CallerWorkspaceID string
 }
 
 type SpawnResult struct {
 	WorkspaceID     string     `json:"workspace_id,omitempty"`
 	TabID           string     `json:"tab_id,omitempty"`
+	TabLabel        string     `json:"tab_label,omitempty"`
 	PaneID          string     `json:"pane_id,omitempty"`
 	AgentName       string     `json:"agent_name,omitempty"`
 	Kind            string     `json:"kind"`
@@ -55,11 +62,13 @@ type resolvedSpawn struct {
 	model     string
 	effort    string
 	agentArgs []string
+	placement placementPlan
 }
 
 type paneTarget struct {
 	workspaceID  string
 	tabID        string
+	tabLabel     string
 	paneID       string
 	worktreePath string
 }
@@ -79,6 +88,10 @@ func Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, error) {
 }
 
 func resolveSpawnConfig(req SpawnRequest) (resolvedSpawn, error) {
+	placement, err := resolvePlacement(req)
+	if err != nil {
+		return resolvedSpawn{}, err
+	}
 	spec, err := GetRoleSpecFromSources(req.RoleSources, req.Role)
 	if err != nil {
 		return resolvedSpawn{}, err
@@ -103,11 +116,11 @@ func resolveSpawnConfig(req SpawnRequest) (resolvedSpawn, error) {
 	if err != nil {
 		return resolvedSpawn{}, err
 	}
-	return resolvedSpawn{spec: spec, profile: profile, model: model, effort: effort, agentArgs: agentArgs}, nil
+	return resolvedSpawn{spec: spec, profile: profile, model: model, effort: effort, agentArgs: agentArgs, placement: placement}, nil
 }
 
 func executeSpawn(ctx context.Context, req SpawnRequest, r resolvedSpawn) (SpawnResult, error) {
-	target, err := ensureTargetPane(ctx, req)
+	target, err := ensureTargetPane(ctx, req, r.placement)
 	if err != nil {
 		return SpawnResult{}, err
 	}
@@ -127,6 +140,7 @@ func executeSpawn(ctx context.Context, req SpawnRequest, r resolvedSpawn) (Spawn
 	return SpawnResult{
 		WorkspaceID:  target.workspaceID,
 		TabID:        target.tabID,
+		TabLabel:     target.tabLabel,
 		PaneID:       target.paneID,
 		AgentName:    agentName,
 		Kind:         r.profile.Kind,
@@ -139,15 +153,27 @@ func executeSpawn(ctx context.Context, req SpawnRequest, r resolvedSpawn) (Spawn
 	}, nil
 }
 
-func ensureTargetPane(ctx context.Context, req SpawnRequest) (paneTarget, error) {
-	if req.Branch == "" {
-		return splitCurrentPane(ctx, req.CWD)
+func ensureTargetPane(ctx context.Context, req SpawnRequest, plan placementPlan) (paneTarget, error) {
+	switch plan.mode {
+	case placementWorktree:
+		return ensureWorktreePane(ctx, req)
+	case placementCurrentPane:
+		return splitCurrentPane(ctx, req.CWD, plan.direction)
+	case placementNewTab, placementExistingTab:
+		if req.CallerWorkspaceID == "" {
+			return paneTarget{}, fmt.Errorf("%s placement requires HERDR_WORKSPACE_ID (unset or empty)", plan.mode)
+		}
+		if plan.mode == placementNewTab {
+			return createTabPane(ctx, plan, req.CWD, req.CallerWorkspaceID)
+		}
+		return splitExistingTabPane(ctx, plan, req.CWD, req.CallerWorkspaceID)
+	default:
+		return paneTarget{}, fmt.Errorf("unknown placement mode %q", plan.mode)
 	}
-	return ensureWorktreePane(ctx, req)
 }
 
-func splitCurrentPane(ctx context.Context, cwd string) (paneTarget, error) {
-	out, err := runCmd(ctx, "herdr", "pane", "split", "--current", "--direction", "right", "--cwd", cwd, "--no-focus")
+func splitCurrentPane(ctx context.Context, cwd, direction string) (paneTarget, error) {
+	out, err := runCmd(ctx, "herdr", "pane", "split", "--current", "--direction", direction, "--cwd", cwd, "--no-focus")
 	if err != nil {
 		return paneTarget{}, err
 	}
@@ -159,7 +185,7 @@ func ensureWorktreePane(ctx context.Context, req SpawnRequest) (paneTarget, erro
 	if err != nil {
 		return paneTarget{}, err
 	}
-	snap, err := FetchSnapshot(ctx)
+	snap, err := fetchSnapshot(ctx)
 	if err != nil {
 		return paneTarget{}, err
 	}
@@ -336,18 +362,7 @@ func submitInitialTask(ctx context.Context, r resolvedSpawn, agentName, task str
 }
 
 func buildDryRunResult(req SpawnRequest, r resolvedSpawn) SpawnResult {
-	var cmds [][]string
-	if req.Branch != "" {
-		wtArgs := []string{"wt", "switch"}
-		if req.Create {
-			wtArgs = append(wtArgs, "--create")
-		}
-		wtArgs = append(wtArgs, req.Branch, "--no-cd", "--format=json")
-		cmds = append(cmds, wtArgs)
-		cmds = append(cmds, []string{"herdr", "worktree", "open", "--path", "<wt_path>", "--label", req.Branch, "--no-focus", "--json"})
-	} else {
-		cmds = append(cmds, []string{"herdr", "pane", "split", "--current", "--direction", "right", "--cwd", req.CWD, "--no-focus"})
-	}
+	cmds := plannedTargetCommands(req, r.placement)
 	agentName := firstNonEmpty(req.Name, MakeAgentName(r.spec.Name, "<pane>"))
 	if r.profile.HerdrNative {
 		startCmd := []string{"herdr", "agent", "start", agentName, "--kind", r.profile.Kind, "--pane", "<pane_id>"}
@@ -397,7 +412,7 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-func runCmd(ctx context.Context, name string, args ...string) ([]byte, error) {
+var runCmd = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -407,3 +422,5 @@ func runCmd(ctx context.Context, name string, args ...string) ([]byte, error) {
 	}
 	return stdout.Bytes(), nil
 }
+
+var fetchSnapshot = FetchSnapshot
