@@ -18,7 +18,12 @@ func createTabPane(ctx context.Context, plan placementPlan, cwd, workspaceID str
 	if err != nil {
 		return paneTarget{}, err
 	}
-	return parseTabCreateResult(out)
+	target, err := parseTabCreateResult(out)
+	if err != nil {
+		return paneTarget{}, err
+	}
+	target.workspaceID = firstNonEmpty(target.workspaceID, workspaceID)
+	return target, nil
 }
 
 func parseTabCreateResult(data []byte) (paneTarget, error) {
@@ -32,7 +37,6 @@ func parseTabCreateResult(data []byte) (paneTarget, error) {
 			RootPane struct {
 				PaneID      string `json:"pane_id"`
 				WorkspaceID string `json:"workspace_id"`
-				TabID       string `json:"tab_id"`
 			} `json:"root_pane"`
 		} `json:"result"`
 	}

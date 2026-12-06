@@ -122,6 +122,25 @@ func TestCreateTabPaneRunCmdError(t *testing.T) {
 	}
 }
 
+func TestCreateTabPaneWorkspaceIDFallback(t *testing.T) {
+	stubRunCmd(t, func(_ context.Context, name string, args ...string) ([]byte, error) {
+		if name != "herdr" {
+			t.Fatalf("unexpected command name: %s", name)
+		}
+		return []byte(`{"result":{"tab":{"tab_id":"t1","label":"x"},"root_pane":{"pane_id":"p1"}}}`), nil
+	})
+	target, err := createTabPane(context.Background(), placementPlan{mode: placementNewTab}, "/work", "w-1")
+	if err != nil {
+		t.Fatalf("createTabPane failed: %v", err)
+	}
+	if target.workspaceID != "w-1" {
+		t.Fatalf("workspaceID = %q, want %q", target.workspaceID, "w-1")
+	}
+	if target.tabID != "t1" || target.paneID != "p1" {
+		t.Fatalf("unexpected target: %+v", target)
+	}
+}
+
 func TestExecuteSpawnNewTabPropagatesTabLabel(t *testing.T) {
 	t.Setenv("HERDR_ENV", "1")
 	const roleTOML = `name = "coder"
