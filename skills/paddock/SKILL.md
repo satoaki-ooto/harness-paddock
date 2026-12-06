@@ -61,11 +61,30 @@ pdk spawn --role "<role>" [--kind "<kind>"] [--model "<model>"] [--effort "<effo
 - `--kind` is only for roles without `default_kind`; a role that pins `default_kind` rejects a differing `--kind` (omitted or matching `--kind` is fine). At runtime only `--model` and `--effort` may override role values.
 - Agent arguments resolve in order: model/effort flags -> role `extra_args` (declared in the role TOML) -> CLI args after `--`.
 - `pdk spawn` errors when the same flag name appears in both role `extra_args` and CLI `--` args (repeats on the same side are allowed), and when reserved model/effort flags (`--model`, `--effort`, `--thinking`, `--reasoning` — per kind) appear in either; use `--model`/`--effort` or role `model`/`effort` instead.
-- Use `--dry-run` to preview the exact `wt` / `herdr` commands without mutating state; `<wt_path>` and `<pane_id>` in the output are placeholders resolved at run time.
+- Use `--dry-run` to preview the exact `wt` / `herdr` commands without mutating state; `<wt_path>`, `<workspace_id>`, `<tab_pane_id>`, and `<pane_id>` in the output are placeholders resolved at run time.
 - Supported kinds:
   - **Herdr-native (`herdr-agent`)**: `claude`, `agy`, `devin`, `droid`, `pi` — support `--task`, `--wait`, and `herdr agent read`/`prompt`.
   - **Pane-wrapped (`herdr-pane-run`)**: `pig`, `octet` — launched via `herdr pane run`; pass extra flags after `--`.
 - Pass native flags (for example `--mode auto` for `agy`) after `--`. Pass dash-prefixed values in `--flag=value` form (e.g. `--max-turns=-1`) to avoid false duplicate-flag errors; short aliases (e.g. `-m`) are not caught by the reserved-flag guard.
+
+### Placement: dedicated tab or existing tab
+
+By default `pdk spawn` splits the current pane to the right. Use placement flags to organize multi-agent layouts; `--target tab` and `--tab` require `HERDR_WORKSPACE_ID` (exported by Herdr) and fail fast when it is unset:
+
+```bash
+# Dedicated tab for this agent (--tab-label optional; omit for Herdr's default label)
+pdk spawn --role "<role>" --target tab [--tab-label "<label>"] \
+  --task "<self-contained task instructions>" --wait --json
+
+# Split a companion agent into an existing tab by tab-id or unique label
+pdk spawn --role "<role>" --tab "<tab-id|label>" [--direction right|down] \
+  --task "<self-contained task instructions>" --wait --json
+```
+
+- Chain tabs for companion agents: `--target tab` output reports `tab_id` (text output: `tab=<id>`; JSON: `tab_id`, plus `tab_label` when set). Pass it to the next spawn, e.g. `pdk spawn --role reviewer --tab <tab_id> --direction right ...`. Typical pairs: `coder` + `reviewer`, `planner` + `tech-lead`.
+- `--direction` (default `right`) applies to current-pane splits and `--tab` splits; `--target tab` always yields a single root pane.
+- Rules: `--branch` cannot combine with any placement flag (`--target`, `--tab`, `--tab-label`, `--direction` — even explicit defaults); `--target tab` rejects `--tab` and explicit `--direction`; `--tab-label` requires `--target tab`; empty `--tab`/`--tab-label` are rejected. `--target pane --tab <id|label>` is valid.
+- `--tab` resolves inside the current workspace only: exact `tab_id` first, then a unique exact label — ambiguous labels and empty tabs fail fast; prefer `tab_id` when a label matches multiple tabs.
 
 ## 3. Run multiple agents in parallel and wait safely
 

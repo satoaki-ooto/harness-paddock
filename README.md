@@ -79,7 +79,7 @@ pdk role get coder            # shows model, effort, extra_args, instructions (-
 pdk spawn --role coder --dry-run   # prints planned wt/herdr commands with resolved agent args
 ```
 
-`<wt_path>` and `<pane_id>` in `--dry-run` output are placeholders filled in at execution time.
+`<wt_path>`, `<workspace_id>`, `<tab_pane_id>`, and `<pane_id>` in `--dry-run` output are placeholders filled in at execution time.
 
 ### Known limitations & security
 
@@ -87,6 +87,50 @@ pdk spawn --role coder --dry-run   # prints planned wt/herdr commands with resol
 - **`--` inside `extra_args`**: a literal `--` stops flag scanning; tokens at and after it are treated as positional and skip duplicate/reserved checks. CLI trailing args are concatenated after role `extra_args`, so a `--` in `extra_args` also makes the target agent CLI treat trailing CLI flags as positional.
 - **Short aliases**: the reserved-flag guard only recognizes the long flags (`--model`, `--effort`, `--thinking`, `--reasoning`); short aliases such as `-m` are not detected.
 - **Untrusted repositories**: `.paddock/roles/*.toml` in a cloned repo can declare arbitrary `extra_args`. Run `pdk` inside a process-level sandbox (e.g. `nono`) when working on untrusted repositories.
+
+## Spawn Placement (`--target` / `--tab` / `--direction`)
+
+`pdk spawn` chooses where the new agent's pane goes with four optional flags. Omitting all of them keeps the historical behavior: split the current pane to the right.
+
+| Flag | Values | Default | Meaning |
+|---|---|---|---|
+| `--target` | `pane`, `tab` | `pane` | `pane` splits a pane (the current pane, or inside `--tab`); `tab` creates a dedicated tab |
+| `--tab` | `<tab-id>` or `<label>` | — | Split inside an existing tab of the current workspace |
+| `--tab-label` | `<text>` | Herdr default | Label for the tab created by `--target tab` (omit to use Herdr's default label) |
+| `--direction` | `right`, `down` | `right` | Split direction for pane splits |
+
+### Placement rules
+
+- `--branch` (worktree mode) is mutually exclusive with every placement flag — `--target`, `--tab`, `--tab-label`, and `--direction`, including explicitly passed defaults like `--target pane` or `--direction right`. Combining them is an error.
+- `--target tab` conflicts with `--tab` and with an explicit `--direction` (a new tab always starts with a single root pane).
+- `--tab-label` requires `--target tab`; it cannot be combined with `--target pane`, `--tab`, or no `--target` at all.
+- Empty or whitespace-only `--tab` / `--tab-label` values are rejected, as are unknown `--target` / `--direction` values.
+- `--target pane --tab <id|label>` is valid: it splits a pane inside the named tab.
+- `--target tab` and `--tab` require `HERDR_WORKSPACE_ID` (exported by Herdr when `HERDR_ENV=1`); the command fails fast when it is unset or empty. `--tab` resolves strictly inside that workspace — exact `tab_id` match first, then a unique exact `label` match; zero matches, ambiguous labels, and tabs with no panes all fail fast.
+- Every placement mode passes `--cwd <caller CWD>` to Herdr, so new tabs and splits inherit the directory `pdk` was invoked from.
+
+### Examples
+
+```bash
+# Dedicated tab for the agent
+pdk spawn --role reviewer --target tab --tab-label review --task "..."
+
+# Split a companion agent into that tab by tab_id (see Output below)
+pdk spawn --role coder --target tab --task "..." --json   # -> "tab_id": "w1Q:t2"
+pdk spawn --role reviewer --tab w1Q:t2 --direction right --task "..."
+
+# Split inside an existing tab by label or id
+pdk spawn --role tech-lead --tab "planning" --direction down --task "..."
+
+# Split the current pane downward
+pdk spawn --role researcher --direction down --task "..."
+
+# Preview any placement offline (placeholders: <wt_path>, <workspace_id>, <tab_pane_id>, <pane_id>)
+pdk spawn --role coder --target tab --tab-label coder --dry-run
+pdk spawn --role reviewer --tab w1Q:t2 --direction right --dry-run
+```
+
+Output: text mode prints `tab=<tab_id>` and `tab_label=<label>` (when set) alongside `workspace=`/`pane=`/`agent=`; `--json` emits `tab_id` and `tab_label` fields. Chain `tab_id` from a `--target tab` spawn into a follow-up `--tab <tab_id>` spawn to co-locate companion agents (e.g. `coder` + `reviewer`, `planner` + `tech-lead`) without extra lookups.
 
 ## Install
 
@@ -135,6 +179,8 @@ pdk role unset w1Q:p1
 # 3. Spawn a role-assigned agent (use --dry-run to preview commands)
 pdk spawn --role inspector --task "Summarize this directory in 3 lines"
 pdk spawn --branch feat/auth --create --role coder --task "..."
+pdk spawn --role reviewer --target tab --tab-label review --task "..."   # dedicated tab
+pdk spawn --role reviewer --tab <tab_id> --direction right --task "..."  # split inside existing tab
 
 # 4. Close a paddock-managed pane/agent and clean up state.json
 pdk close inspector-w0p6
