@@ -248,3 +248,185 @@ extra_args = ["--add-dir", "/tmp/my dir"]
 		})
 	}
 }
+
+func TestSpawnExtraArgsConflictErrors(t *testing.T) {
+	const plainRole = `name = "coder"
+default_kind = "claude"
+`
+	tests := []struct {
+		name     string
+		roleTOML string
+		cliArgs  []string
+		wantErr  error
+	}{
+		{
+			name: "duplicate bare flag across role extra_args and CLI args",
+			roleTOML: `name = "coder"
+default_kind = "claude"
+extra_args = ["--add-dir", "/role"]
+`,
+			cliArgs: []string{"--add-dir", "/cli"},
+			wantErr: ErrDuplicateFlag,
+		},
+		{
+			name: "equals flag in role duplicates bare flag in CLI",
+			roleTOML: `name = "coder"
+default_kind = "claude"
+extra_args = ["--mode=plan"]
+`,
+			cliArgs: []string{"--mode", "fast"},
+			wantErr: ErrDuplicateFlag,
+		},
+		{
+			name: "bare flag in role duplicates equals flag in CLI",
+			roleTOML: `name = "coder"
+default_kind = "claude"
+extra_args = ["--mode", "plan"]
+`,
+			cliArgs: []string{"--mode=fast"},
+			wantErr: ErrDuplicateFlag,
+		},
+		{
+			name: "model flag in role extra_args",
+			roleTOML: `name = "coder"
+default_kind = "claude"
+extra_args = ["--model", "sonnet"]
+`,
+			wantErr: ErrReservedFlag,
+		},
+		{
+			name: "effort flag in role extra_args",
+			roleTOML: `name = "coder"
+default_kind = "claude"
+extra_args = ["--effort=high"]
+`,
+			wantErr: ErrReservedFlag,
+		},
+		{
+			name:     "model flag in CLI args",
+			roleTOML: plainRole,
+			cliArgs:  []string{"--model", "sonnet"},
+			wantErr:  ErrReservedFlag,
+		},
+		{
+			name:     "effort flag in CLI args",
+			roleTOML: plainRole,
+			cliArgs:  []string{"--effort=high"},
+			wantErr:  ErrReservedFlag,
+		},
+		{
+			name: "effort flag name differs per agent kind",
+			roleTOML: `name = "coder"
+default_kind = "pi"
+extra_args = ["--thinking", "low"]
+`,
+			wantErr: ErrReservedFlag,
+		},
+		{
+			name: "reasoning flag reserved for octet CLI args",
+			roleTOML: `name = "coder"
+default_kind = "octet"
+`,
+			cliArgs: []string{"--reasoning", "low"},
+			wantErr: ErrReservedFlag,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := SpawnRequest{
+				Role:        "coder",
+				RoleSources: writeSpawnRole(t, tt.roleTOML),
+				ExtraArgs:   tt.cliArgs,
+				DryRun:      true,
+				CWD:         "/tmp/work",
+			}
+			if _, err := Spawn(context.Background(), req); err == nil {
+				t.Fatal("expected error, got nil")
+			} else if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("error %v does not wrap %v", err, tt.wantErr)
+			}
+
+			t.Setenv("HERDR_ENV", "")
+			req.DryRun = false
+			if _, err := Spawn(context.Background(), req); err == nil {
+				t.Fatal("expected error without dry-run, got nil")
+			} else if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("non-dry-run error %v does not wrap %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestSpawnDryRunExtraArgsSameSideRepeats(t *testing.T) {
+	t.Run("herdr native preserves model/effort -> role -> CLI order", func(t *testing.T) {
+		roleTOML := `name = "coder"
+default_kind = "claude"
+model = "opus"
+effort = "low"
+extra_args = ["--add-dir", "/role-a", "--add-dir", "/role-b"]
+`
+		req := SpawnRequest{
+			Role:        "coder",
+			RoleSources: writeSpawnRole(t, roleTOML),
+			Model:       "sonnet",
+			Effort:      "high",
+			ExtraArgs:   []string{"--plugin-dir", "/cli-a", "--plugin-dir", "/cli-b"},
+			DryRun:      true,
+			CWD:         "/tmp/work",
+		}
+		res, err := Spawn(context.Background(), req)
+		if err != nil {
+			t.Fatalf("Spawn dry-run failed: %v", err)
+		}
+		if len(res.PlannedCommands) != 2 {
+			t.Fatalf("got %d planned commands, want 2: %q", len(res.PlannedCommands), res.PlannedCommands)
+		}
+		start := res.PlannedCommands[1]
+		sep := slices.Index(start, "--")
+		if sep < 0 {
+			t.Fatalf("agent start command missing -- separator: %q", start)
+		}
+		wantArgs := []string{
+			"--model", "sonnet", "--effort", "high",
+			"--add-dir", "/role-a", "--add-dir", "/role-b",
+			"--plugin-dir", "/cli-a", "--plugin-dir", "/cli-b",
+		}
+		if got := start[sep+1:]; !slices.Equal(got, wantArgs) {
+			t.Fatalf("agent args = %q, want %q", got, wantArgs)
+		}
+	})
+
+	t.Run("pane run preserves order in joined command", func(t *testing.T) {
+		roleTOML := `name = "worker"
+default_kind = "pig"
+model = "claude-sonnet"
+effort = "medium"
+extra_args = ["--add-dir", "/role-a", "--add-dir=/role-b"]
+`
+		req := SpawnRequest{
+			Role:        "worker",
+			RoleSources: writeSpawnRole(t, roleTOML),
+			Model:       "opus",
+			Effort:      "low",
+			ExtraArgs:   []string{"--foo", "cli-a", "--foo=cli-b"},
+			DryRun:      true,
+			CWD:         "/tmp/work",
+		}
+		res, err := Spawn(context.Background(), req)
+		if err != nil {
+			t.Fatalf("Spawn dry-run failed: %v", err)
+		}
+		if len(res.PlannedCommands) != 2 {
+			t.Fatalf("got %d planned commands, want 2: %q", len(res.PlannedCommands), res.PlannedCommands)
+		}
+		run := res.PlannedCommands[1]
+		wantHead := []string{"herdr", "pane", "run", "<pane_id>"}
+		if !slices.Equal(run[:4], wantHead) || len(run) != 5 {
+			t.Fatalf("pane run command = %q, want head %q plus joined command", run, wantHead)
+		}
+		wantCmd := `pig --model opus --thinking low --add-dir /role-a --add-dir=/role-b --foo cli-a --foo=cli-b`
+		if run[4] != wantCmd {
+			t.Fatalf("joined command = %q, want %q", run[4], wantCmd)
+		}
+	})
+}

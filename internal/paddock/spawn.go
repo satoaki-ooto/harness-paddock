@@ -94,6 +94,9 @@ func resolveSpawnConfig(req SpawnRequest) (resolvedSpawn, error) {
 	if err != nil {
 		return resolvedSpawn{}, err
 	}
+	if err := ValidateExtraArgs(profile, spec.ExtraArgs, req.ExtraArgs); err != nil {
+		return resolvedSpawn{}, err
+	}
 	model := firstNonEmpty(req.Model, spec.Model)
 	effort := firstNonEmpty(req.Effort, spec.Effort)
 	agentArgs, err := BuildAgentArgs(profile, model, effort, slices.Concat(spec.ExtraArgs, req.ExtraArgs))
