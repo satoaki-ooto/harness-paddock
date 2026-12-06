@@ -48,7 +48,7 @@ Informal backlog and future direction for `harness-paddock` (`pdk` / `pdkctl`). 
   - Enforce a gate requiring a `reviewer` PASS verdict for each Work Item before integrating/merging its commits into the base branch.
 
 ### 6. Layered Workflow Definitions & Prompt Injection (`pdk workflow`)
-- **Problem**: `paddock` intentionally keeps Roles (`planner`, `coder`, `reviewer`, `coordinator`, etc.) decoupled from any single workflow so roles stay reusable. Today, passing orchestration workflows like [docs/workflow.md](workflow.md) into spawned agents requires manually repeating instructions in `--task`, which risks drift or missed guardrails across sessions.
+- **Problem**: `paddock` intentionally keeps Roles (`planner`, `coder`, `reviewer`, `coordinator`, etc.) decoupled from any single workflow so roles stay reusable. Today, passing orchestration workflows like [docs/workflow/team-development.md](workflow/team-development.md) into spawned agents requires manually repeating instructions in `--task`, which risks drift or missed guardrails across sessions.
 - **Ideas**:
   - Support layered workflow definitions (project `.paddock/workflows/*.md` -> global `~/.config/paddock/workflows/*.md`), mirroring the role lookup model.
   - Add `pdk workflow list` / `pdk workflow get <name>` for inspection and `pdk spawn --workflow <name>` to compose workflow context alongside role instructions and `--task` cleanly, without coupling workflow steps into Role TOML files.
