@@ -21,7 +21,9 @@ func writeSpawnRoleDir(t *testing.T, toml string) string {
 	return dir
 }
 
-func runSpawnCapture(prog string, args []string) (int, string, string) {
+func runSpawnCapture(t *testing.T, prog string, args []string) (int, string, string) {
+	t.Helper()
+	t.Setenv("HERDR_ENV", "")
 	var stdout, stderr bytes.Buffer
 	code := runSpawn(prog, args, &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
@@ -45,7 +47,7 @@ model = "opus"
 effort = "low"
 extra_args = ["--allowed-tools", "Bash(git *)", "path with 'quote'"]
 `)
-	code, stdout, stderr := runSpawnCapture("pdk", []string{
+	code, stdout, stderr := runSpawnCapture(t, "pdk", []string{
 		"--role", "coder", "--roles-dir", dir, "--dry-run",
 		"--", "--cli-flag", "cli value",
 	})
@@ -77,7 +79,7 @@ func TestSpawnDryRunTextWithBranchCreate(t *testing.T) {
 	dir := writeSpawnRoleDir(t, `name = "coder"
 default_kind = "claude"
 `)
-	code, stdout, stderr := runSpawnCapture("pdk", []string{
+	code, stdout, stderr := runSpawnCapture(t, "pdk", []string{
 		"--role", "coder", "--roles-dir", dir,
 		"--branch", "feat/x", "--create", "--dry-run",
 	})
@@ -101,7 +103,7 @@ model = "claude-sonnet"
 effort = "medium"
 extra_args = ["--add-dir", "/tmp/my dir", "--tools", "Bash(git *)"]
 `)
-	code, stdout, stderr := runSpawnCapture("pdk", []string{
+	code, stdout, stderr := runSpawnCapture(t, "pdk", []string{
 		"--role", "worker", "--roles-dir", dir, "--dry-run",
 		"--", "--cli-opt", "two words",
 	})
@@ -128,7 +130,7 @@ default_kind = "claude"
 model = "opus"
 extra_args = ["--flag", "a b"]
 `)
-	code, stdout, stderr := runSpawnCapture("pdk", []string{
+	code, stdout, stderr := runSpawnCapture(t, "pdk", []string{
 		"--role", "coder", "--roles-dir", dir, "--dry-run", "--json",
 		"--", "--cli", "x",
 	})
@@ -180,6 +182,7 @@ default_kind = "claude"
 		roleTOML   string
 		args       []string
 		wantCode   int
+		wantStdout string
 		wantStderr string
 	}{
 		{
@@ -190,10 +193,11 @@ default_kind = "claude"
 			wantStderr: "kind override not allowed",
 		},
 		{
-			name:     "matching kind against pinned default_kind",
-			roleTOML: pinnedRole,
-			args:     []string{"--kind", "claude", "--dry-run"},
-			wantCode: 0,
+			name:       "matching kind against pinned default_kind",
+			roleTOML:   pinnedRole,
+			args:       []string{"--kind", "claude", "--dry-run"},
+			wantCode:   0,
+			wantStdout: "kind=claude",
 		},
 		{
 			name:       "reserved flag in CLI args",
@@ -217,9 +221,12 @@ extra_args = ["--add-dir", "/role"]
 		t.Run(tt.name, func(t *testing.T) {
 			dir := writeSpawnRoleDir(t, tt.roleTOML)
 			args := append([]string{"--role", "coder", "--roles-dir", dir}, tt.args...)
-			code, stdout, stderr := runSpawnCapture("pdk", args)
+			code, stdout, stderr := runSpawnCapture(t, "pdk", args)
 			if code != tt.wantCode {
 				t.Fatalf("runSpawn exit code = %d, want %d\nstdout:\n%s\nstderr:\n%s", code, tt.wantCode, stdout, stderr)
+			}
+			if tt.wantStdout != "" && !strings.Contains(stdout, tt.wantStdout) {
+				t.Fatalf("stdout %q does not contain %q", stdout, tt.wantStdout)
 			}
 			if tt.wantStderr != "" && !strings.Contains(stderr, tt.wantStderr) {
 				t.Fatalf("stderr %q does not contain %q", stderr, tt.wantStderr)
@@ -229,7 +236,10 @@ extra_args = ["--add-dir", "/role"]
 }
 
 func TestSpawnHelpTextKindFlag(t *testing.T) {
-	_, _, stderr := runSpawnCapture("pdk", []string{"-h"})
+	code, _, stderr := runSpawnCapture(t, "pdk", []string{"-h"})
+	if code != 2 {
+		t.Fatalf("runSpawn exit code = %d, want 2\nstderr:\n%s", code, stderr)
+	}
 	if !strings.Contains(stderr, "-kind") {
 		t.Fatalf("help output missing -kind flag:\n%s", stderr)
 	}
