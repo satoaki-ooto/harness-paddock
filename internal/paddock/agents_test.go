@@ -118,24 +118,31 @@ func TestValidateExtraArgsDuplicateFlags(t *testing.T) {
 }
 
 func TestValidateExtraArgsAllowed(t *testing.T) {
-	p := agentProfiles["claude"]
 	tests := []struct {
 		name     string
+		kind     string
 		roleArgs []string
 		cliArgs  []string
 	}{
-		{"same-side repetition in role args", []string{"--add-dir", "/a", "--add-dir", "/b"}, nil},
-		{"same-side repetition in cli args", nil, []string{"--add-dir", "/a", "--add-dir", "/b"}},
-		{"identical non-flag tokens", []string{"foo", "bar"}, []string{"foo", "bar"}},
-		{"bare dash ignored", []string{"-"}, []string{"-"}},
-		{"double dash ends flags in role args", []string{"--", "--add-dir"}, []string{"--add-dir"}},
-		{"double dash ends flags in cli args", []string{"--add-dir"}, []string{"--", "--add-dir"}},
-		{"reserved flags after double dash ignored", []string{"--", "--model"}, []string{"--", "--effort"}},
-		{"disjoint flags", []string{"--mode", "auto"}, []string{"--permission-mode", "plan"}},
+		{"same-side repetition in role args", "", []string{"--add-dir", "/a", "--add-dir", "/b"}, nil},
+		{"same-side repetition in cli args", "", nil, []string{"--add-dir", "/a", "--add-dir", "/b"}},
+		{"identical non-flag tokens", "", []string{"foo", "bar"}, []string{"foo", "bar"}},
+		{"bare dash ignored", "", []string{"-"}, []string{"-"}},
+		{"double dash ends flags in role args", "", []string{"--", "--add-dir"}, []string{"--add-dir"}},
+		{"double dash ends flags in cli args", "", []string{"--add-dir"}, []string{"--", "--add-dir"}},
+		{"reserved flags after double dash ignored", "", []string{"--", "--model"}, []string{"--", "--effort"}},
+		{"disjoint flags", "", []string{"--mode", "auto"}, []string{"--permission-mode", "plan"}},
+		{"devin does not reserve unset effort flag in role args", "devin", []string{"--effort", "high"}, nil},
+		{"devin does not reserve unset effort flag in cli args", "devin", nil, []string{"--effort=high"}},
+		{"droid does not reserve unset model or effort flags", "droid", []string{"--model", "x"}, []string{"--effort", "high"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := ValidateExtraArgs(p, tt.roleArgs, tt.cliArgs); err != nil {
+			kind := tt.kind
+			if kind == "" {
+				kind = "claude"
+			}
+			if err := ValidateExtraArgs(agentProfiles[kind], tt.roleArgs, tt.cliArgs); err != nil {
 				t.Fatalf("got %v, want nil", err)
 			}
 		})
