@@ -1,0 +1,54 @@
+# Roadmap
+
+Informal backlog and future direction for `harness-paddock` (`pdk` / `pdkctl`). Items under **Candidates** are not yet committed to a milestone or GitHub Issue; they are captured from real-world orchestration dogfooding so both humans and agents share the same context.
+
+## Completed
+
+- **Role `extra_args` (v0.2.0)**: CLI-specific startup arguments in Role TOML definitions, `default_kind` override guard, argument conflict validation, `pdk role get` display, docs/skill sync, and live verification.
+  - Design Doc: [docs/design/2026-12-05-role-extra-args.md](design/2026-12-05-role-extra-args.md)
+  - Phase 1: Issue #2 (Merged in PR #5)
+  - Phase 2: Issue #3 (Merged in PR #6)
+  - Phase 3: Issue #4 (Merged in PR #7)
+  - Follow-up: Issue #8 (sanitize remaining role metadata display fields)
+
+## Candidates (Not Yet Scheduled)
+
+### 1. Spawn Placement Control (`pane` / `tab` / split direction)
+- **Problem**: `pdk spawn` currently always splits the current pane horizontally (`herdr pane split --direction right`). Multi-hop or parallel orchestration (e.g., `planner` -> `tech-lead` -> `rs-q1..q4`) quickly crams many panes into a single tab.
+- **Ideas**:
+  - Add placement options to `pdk spawn` (e.g., `--target pane|tab`, `--tab <tab-id|label>`, `--direction right|down`).
+  - Optionally allow a default placement hint in Role TOML (e.g., open heavy or fan-out roles in a dedicated tab).
+
+### 2. Multi-Hop Agent Naming Conventions & Parent-Child Tracking
+- **Problem**: Passing `--name <custom>` (e.g., `rs-q4`) currently bypasses `MakeAgentName(role, paneID)`, dropping both the role identifier and pane suffix and reducing searchability/uniqueness across workspaces.
+- **Ideas**:
+  - Support an optional short `name_prefix` in Role TOML (e.g., `researcher` -> `rs`, `tech-lead` -> `tl`).
+  - Add `--tag` / `--slug` to `pdk spawn` to synthesize `<prefix>-<tag>-<pane>` (e.g., `rs-q4-w1tp7`) within the 32-character limit.
+  - Record `parent_pane` / `parent_agent` in `state.json` to enable tree views (`pdk list --tree`) and parent-scoped cleanup.
+
+### 3. Permission / Bypass Modes with Process-Level Sandboxing
+- **Problem**: Running child agents such as `devin` under `ask` mode causes frequent approval pauses, while switching to bypass/auto modes safely requires clear execution boundaries.
+- **Ideas**:
+  - Pair Role-scoped `extra_args` (e.g., `devin` permission/bypass flags, `agy --mode`, `claude --permission-mode`) with process/worktree-level sandboxing (e.g., `nono`).
+  - Document recommended safe combinations per role class (read-only roles like `researcher` / `reviewer` vs write-enabled `coder` in isolated worktrees).
+
+### 4. Periodic Monitoring Skill (`paddock-check`)
+- **Problem**: During multi-agent orchestration across worktrees and PRs, checking for `blocked` approval dialogs, finished (`idle`/`done`) agents, stalled workers, and PR CI/bot-review updates currently requires ad-hoc shell commands (`pdk list`, `herdr agent read --source visible`, `git status`, `gh pr view`).
+- **Ideas**:
+  - Add a dedicated `paddock-check` skill (callable on demand or via `/schedule`) that produces a concise status snapshot across target workspaces and PRs:
+    - Live agent states (`blocked` screen preview without auto-approving, `idle`/`done` ready for collection, long-running `working` stall detection).
+    - Target worktree `git status` / recent commits.
+    - PR `statusCheckRollup` and unresolved `reviewThreads`.
+  - Pair with the separated role model (`worktree-lead` in root repo, parallel `coder` worktrees with local commits, pure read-only `reviewer`/`tech-lead`/`researcher`, lightweight `coordinator` for push/PR/bot-watch/merge).
+
+### 5. Per-Work-Item Review Gate Enforcement (Orchestrator Guardrail)
+- **Problem**: In parallel `coder` worktree flows, relying on the Commander's memory to run `reviewer` on every Work Item before integrating into a base branch makes it easy to accidentally skip per-WI reviews and lose small, localized fix loops.
+- **Ideas**:
+  - Track per-Work-Item lifecycle state (e.g., `implemented` -> `reviewed:pass` -> `integrated`) in paddock's orchestration layer or state metadata.
+  - Enforce a gate requiring a `reviewer` PASS verdict for each Work Item before integrating/merging its commits into the base branch.
+
+### 6. Layered Workflow Definitions & Prompt Injection (`pdk workflow`)
+- **Problem**: `paddock` intentionally keeps Roles (`planner`, `coder`, `reviewer`, `coordinator`, etc.) decoupled from any single workflow so roles stay reusable. Today, passing orchestration workflows like [docs/workflow.md](workflow.md) into spawned agents requires manually repeating instructions in `--task`, which risks drift or missed guardrails across sessions.
+- **Ideas**:
+  - Support layered workflow definitions (project `.paddock/workflows/*.md` -> global `~/.config/paddock/workflows/*.md`), mirroring the role lookup model.
+  - Add `pdk workflow list` / `pdk workflow get <name>` for inspection and `pdk spawn --workflow <name>` to compose workflow context alongside role instructions and `--task` cleanly, without coupling workflow steps into Role TOML files.
