@@ -6,7 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 	"text/tabwriter"
+	"unicode"
+	"unicode/utf8"
 
 	"paddock/internal/paddock"
 )
@@ -128,4 +132,25 @@ func dashIfEmpty(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// escapeForTerminal escapes control and non-graphic runes for safe display;
+// --json output intentionally preserves the raw values.
+func escapeForTerminal(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			b.WriteString(fmt.Sprintf("\\x%02x", s[i]))
+		case unicode.IsGraphic(r):
+			b.WriteRune(r)
+		default:
+			q := strconv.QuoteRuneToGraphic(r)
+			b.WriteString(q[1 : len(q)-1])
+		}
+		i += size
+	}
+	return b.String()
 }

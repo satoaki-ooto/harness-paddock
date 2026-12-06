@@ -124,6 +124,62 @@ extra_args = ["--add-dir", "/tmp/my dir", "--tools", "Bash(git *)"]
 	}
 }
 
+func TestSpawnDryRunTextEscapesControlChars(t *testing.T) {
+	dir := writeSpawnRoleDir(t, `name = "coder"
+default_kind = "claude"
+extra_args = ["--x", "a\u001b]0;pwn\u0007"]
+instructions = """
+Line one.
+Line two.
+"""
+`)
+	code, stdout, stderr := runSpawnCapture(t, "pdk", []string{
+		"--role", "coder", "--roles-dir", dir, "--dry-run", "--task", "do work",
+	})
+	if code != 0 {
+		t.Fatalf("runSpawn exit code = %d, stderr:\n%s", code, stderr)
+	}
+	lines := plannedCommandLines(t, stdout)
+	if len(lines) != 3 {
+		t.Fatalf("got %d planned command lines, want 3:\n%s", len(lines), stdout)
+	}
+	if strings.Count(stdout, "\n") != 4 {
+		t.Fatalf("expected 4 output lines (header + 3 commands), prompt newlines must be escaped:\n%q", stdout)
+	}
+	for _, raw := range []string{"\x1b", "\x07", "\r"} {
+		if strings.Contains(stdout, raw) {
+			t.Fatalf("stdout contains raw %q:\n%q", raw, stdout)
+		}
+	}
+	wantStart := `herdr agent start coder-pane --kind claude --pane '<pane_id>' -- --x 'a\x1b]0;pwn\a'`
+	if lines[1] != wantStart {
+		t.Fatalf("agent start line = %q, want %q", lines[1], wantStart)
+	}
+	wantPrompt := `herdr agent prompt coder-pane 'Line one.\nLine two.\n\n---\n\ndo work'`
+	if lines[2] != wantPrompt {
+		t.Fatalf("agent prompt line = %q, want %q", lines[2], wantPrompt)
+	}
+
+	code, stdout, stderr = runSpawnCapture(t, "pdk", []string{
+		"--role", "coder", "--roles-dir", dir, "--dry-run", "--json", "--task", "do work",
+	})
+	if code != 0 {
+		t.Fatalf("runSpawn exit code = %d, stderr:\n%s", code, stderr)
+	}
+	var res paddock.SpawnResult
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Fatalf("stdout is not a SpawnResult JSON: %v\n%s", err, stdout)
+	}
+	wantStartCmd := []string{"herdr", "agent", "start", "coder-pane", "--kind", "claude", "--pane", "<pane_id>", "--", "--x", "a\x1b]0;pwn\x07"}
+	if len(res.PlannedCommands) != 3 || !slices.Equal(res.PlannedCommands[1], wantStartCmd) {
+		t.Fatalf("planned_commands[1] = %q, want %q", res.PlannedCommands, wantStartCmd)
+	}
+	wantPromptArg := "Line one.\nLine two.\n\n---\n\ndo work"
+	if got := res.PlannedCommands[2][4]; got != wantPromptArg {
+		t.Fatalf("planned_commands[2][4] = %q, want %q", got, wantPromptArg)
+	}
+}
+
 func TestSpawnDryRunJSON(t *testing.T) {
 	dir := writeSpawnRoleDir(t, `name = "coder"
 default_kind = "claude"

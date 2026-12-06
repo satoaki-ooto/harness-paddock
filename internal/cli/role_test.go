@@ -57,6 +57,79 @@ instructions = "Do the task."
 	}
 }
 
+func TestEscapeForTerminal(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"flags", "--allowed-tools", "--allowed-tools"},
+		{"japanese ideographic space", "日本語　テスト", "日本語　テスト"},
+		{"escape", "a\x1b[31mb", `a\x1b[31mb`},
+		{"carriage return", "c\rd", `c\rd`},
+		{"newline", "e\nf", `e\nf`},
+		{"tab", "\t", `\t`},
+		{"del", "\x7f", `\x7f`},
+		{"c1 control", "\u009b", `\u009b`},
+		{"bidi override", "\u202e", `\u202e`},
+		{"invalid utf8 9b", "\x9b", `\x9b`},
+		{"invalid utf8 ff", "\xff", `\xff`},
+		{"backslash", `a\b`, `a\b`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := escapeForTerminal(tt.in); got != tt.want {
+				t.Fatalf("escapeForTerminal(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRoleGetTextEscapesControlChars(t *testing.T) {
+	dir := t.TempDir()
+	path := writeRoleTOML(t, dir, "evil", `name = "evil"
+description = "evil role"
+default_kind = "claude"
+extra_args = ["--x", "a\u001b[31mb", "c\rd", "e\nf", "\xff"]
+instructions = "Do it."
+`)
+
+	code, stdout, _ := execRoleGet("evil", "--roles-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	want := "name: evil\n" +
+		"scope: custom\n" +
+		"default_kind: claude\n" +
+		"model: -\n" +
+		"effort: -\n" +
+		`extra_args: --x 'a\x1b[31mb' 'c\rd' 'e\nf' '\xff'` + "\n" +
+		"description: evil role\n" +
+		"path: " + path + "\n" +
+		"\n" +
+		"Do it.\n"
+	if stdout != want {
+		t.Fatalf("unexpected output:\n got: %q\nwant: %q", stdout, want)
+	}
+	if strings.Contains(stdout, "\x1b") || strings.Contains(stdout, "\r") {
+		t.Fatalf("stdout contains raw control characters:\n%q", stdout)
+	}
+
+	code, stdout, _ = execRoleGet("evil", "--json", "--roles-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	var spec paddock.RoleSpec
+	if err := json.Unmarshal([]byte(stdout), &spec); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout)
+	}
+	// JSON requires valid UTF-8, so the invalid 0xff byte round-trips as U+FFFD.
+	wantArgs := []string{"--x", "a\x1b[31mb", "c\rd", "e\nf", "\ufffd"}
+	if !slices.Equal(spec.ExtraArgs, wantArgs) {
+		t.Fatalf("unexpected extra_args: got %q, want %q", spec.ExtraArgs, wantArgs)
+	}
+}
+
 func TestRoleGetTextEmptyOptionalFields(t *testing.T) {
 	dir := t.TempDir()
 	writeRoleTOML(t, dir, "bare", `name = "bare"

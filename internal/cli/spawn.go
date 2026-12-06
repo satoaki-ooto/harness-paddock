@@ -75,7 +75,7 @@ func writeSpawnResult(w io.Writer, res paddock.SpawnResult, asJSON bool) error {
 	if res.DryRun {
 		fmt.Fprintf(w, "dry-run: role=%s kind=%s launcher=%s\n", res.Role, res.Kind, res.Launcher)
 		for _, c := range res.PlannedCommands {
-			fmt.Fprintf(w, "  $ %s\n", paddock.ShellJoin(c))
+			fmt.Fprintf(w, "  $ %s\n", escapeForTerminal(paddock.ShellJoin(c)))
 		}
 		return nil
 	}
