@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"paddock/internal/paddock"
 )
@@ -24,7 +25,7 @@ func runSpawn(prog string, args []string, stdout, stderr io.Writer) int {
 	}
 	opts.req.RoleSources = resolveRoleSources(opts.rolesDir)
 	opts.req.CWD, _ = os.Getwd()
-	opts.req.CallerWorkspaceID = os.Getenv("HERDR_WORKSPACE_ID")
+	opts.req.CallerWorkspaceID = strings.TrimSpace(os.Getenv("HERDR_WORKSPACE_ID"))
 
 	res, err := paddock.Spawn(context.Background(), opts.req)
 	if err != nil {

@@ -623,6 +623,31 @@ default_kind = "claude"
 		}
 	})
 
+	t.Run("whitespace-only workspace id fails fast", func(t *testing.T) {
+		for _, placementArgs := range [][]string{
+			{"--target", "tab"},
+			{"--tab", "t-1"},
+		} {
+			args := append([]string{"--role", "coder", "--roles-dir", dir, "--state-file", stateFile}, placementArgs...)
+			code, stdout, stderr := runSpawnEnv(t, "pdk", args, map[string]string{
+				"HERDR_ENV":          "1",
+				"HERDR_WORKSPACE_ID": "   ",
+			})
+			if code != 1 {
+				t.Fatalf("args %v: exit code = %d, want 1\nstderr:\n%s", placementArgs, code, stderr)
+			}
+			if stdout != "" {
+				t.Fatalf("args %v: expected empty stdout, got:\n%s", placementArgs, stdout)
+			}
+			if !strings.Contains(stderr, "HERDR_WORKSPACE_ID") {
+				t.Fatalf("args %v: stderr %q must mention HERDR_WORKSPACE_ID", placementArgs, stderr)
+			}
+		}
+		if log := fakeHerdrLog(t, fakeBin); log != "" {
+			t.Fatalf("fail-fast must happen before any herdr call, got log:\n%s", log)
+		}
+	})
+
 	t.Run("workspace id reaches tab resolver", func(t *testing.T) {
 		const wsSentinel = "ws-test-caller"
 		const tabSentinel = "nonexistent-tab"

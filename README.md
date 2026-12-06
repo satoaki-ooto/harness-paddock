@@ -130,7 +130,7 @@ pdk spawn --role coder --target tab --tab-label coder --dry-run
 pdk spawn --role reviewer --tab w1Q:t2 --direction right --dry-run
 ```
 
-Output: text mode prints `tab=<tab_id>` and `tab_label=<label>` (when set) alongside `workspace=`/`pane=`/`agent=`; `tab_label=` comes last in the line and is terminal-escaped, keeping `key=value` parsing intact even when the label contains spaces. `--json` emits `tab_id` and `tab_label` fields. Chain `tab_id` from a `--target tab` spawn into a follow-up `--tab <tab_id>` spawn to co-locate companion agents (e.g. `coder` + `reviewer`, `planner` + `tech-lead`) without extra lookups.
+Output: text mode prints `tab=<tab_id>` and `tab_label=<label>` (when set) alongside `workspace=`/`pane=`/`agent=`; `tab_label=` is appended last with control characters escaped via `escapeForTerminal` while spaces are preserved as-is. `--json` emits `tab_id` and `tab_label` fields — prefer it for strict machine parsing. Chain `tab_id` from a `--target tab` spawn into a follow-up `--tab <tab_id>` spawn to co-locate companion agents (e.g. `coder` + `reviewer`, `planner` + `tech-lead`) without extra lookups.
 
 ## Install
 

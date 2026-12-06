@@ -14,7 +14,7 @@ Informal backlog and future direction for `harness-paddock` (`pdk` / `pdkctl`). 
   - Design Doc: [docs/design/2026-12-06-spawn-placement-control.md](design/2026-12-06-spawn-placement-control.md)
   - Phase 1: Issue #10 (Merged in PR #13)
   - Phase 2: Issue #11 (Merged in PR #15)
-  - Phase 3: Issue #12
+  - Phase 3: Issue #12 (Merged in PR #16)
 
 ## Candidates (Not Yet Scheduled)
 
