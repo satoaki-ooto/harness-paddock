@@ -55,6 +55,11 @@ func parseSpawnFlags(prog string, args []string, stderr io.Writer) (spawnOptions
 	fs.BoolVar(&opts.req.Wait, "wait", false, "wait for initial task completion")
 	fs.BoolVar(&opts.req.DryRun, "dry-run", false, "print planned commands without executing")
 	fs.BoolVar(&opts.asJSON, "json", false, "output JSON")
+	fs.StringVar(&opts.req.RunID, "run", "", "run ID to record (enables --wi, --ref, --parent-run, --mode)")
+	fs.StringVar(&opts.req.WorkItemID, "wi", "", "work item ID within the run (requires --run)")
+	fs.StringVar(&opts.req.Ref, "ref", "", "opaque external reference such as a ticket key (requires --run)")
+	fs.StringVar(&opts.req.ParentRun, "parent-run", "", "parent run ID for lineage (requires --run)")
+	fs.StringVar(&opts.req.Mode, "mode", "", "execution mode metadata: fleet or swarm (requires --run)")
 	var target, tab, tabLabel, direction string
 	fs.StringVar(&target, "target", "pane", "placement target: pane (split current pane) or tab (create new tab)")
 	fs.StringVar(&tab, "tab", "", "existing tab ID or exact label in current workspace to split")
@@ -75,6 +80,16 @@ func parseSpawnFlags(prog string, args []string, stderr io.Writer) (spawnOptions
 			opts.req.TabLabel = &tabLabel
 		case "direction":
 			opts.req.Direction = &direction
+		case "run":
+			opts.req.RunSet = true
+		case "wi":
+			opts.req.WISet = true
+		case "ref":
+			opts.req.RefSet = true
+		case "parent-run":
+			opts.req.ParentRunSet = true
+		case "mode":
+			opts.req.ModeSet = true
 		}
 	})
 	if opts.req.Role == "" {
@@ -93,6 +108,9 @@ func writeSpawnResult(w io.Writer, res paddock.SpawnResult, asJSON bool) error {
 	}
 	if res.DryRun {
 		fmt.Fprintf(w, "dry-run: role=%s kind=%s launcher=%s\n", res.Role, res.Kind, res.Launcher)
+		if s := spawnIdentityText(res); s != "" {
+			fmt.Fprintf(w, "[dry-run]%s\n", s)
+		}
 		for _, c := range res.PlannedCommands {
 			fmt.Fprintf(w, "  $ %s\n", escapeForTerminal(paddock.ShellJoin(c)))
 		}
@@ -103,6 +121,32 @@ func writeSpawnResult(w io.Writer, res paddock.SpawnResult, asJSON bool) error {
 	if res.TabLabel != "" {
 		fmt.Fprintf(w, " tab_label=%s", escapeForTerminal(res.TabLabel))
 	}
+	fmt.Fprint(w, spawnIdentityText(res))
 	fmt.Fprintln(w)
 	return nil
+}
+
+// spawnIdentityText renders the recorded run identity as " key=value" pairs,
+// or "" when the spawn carried no run identity.
+func spawnIdentityText(res paddock.SpawnResult) string {
+	var b strings.Builder
+	if res.RunID != "" {
+		fmt.Fprintf(&b, " run=%s", res.RunID)
+	}
+	if res.WorkItemID != "" {
+		fmt.Fprintf(&b, " wi=%s", res.WorkItemID)
+	}
+	if res.AttemptID != "" {
+		fmt.Fprintf(&b, " attempt=%s", res.AttemptID)
+	}
+	if res.ParentRun != "" {
+		fmt.Fprintf(&b, " parent_run=%s", res.ParentRun)
+	}
+	if res.Ref != "" {
+		fmt.Fprintf(&b, " ref=%s", escapeForTerminal(res.Ref))
+	}
+	if res.Mode != "" {
+		fmt.Fprintf(&b, " mode=%s", res.Mode)
+	}
+	return b.String()
 }

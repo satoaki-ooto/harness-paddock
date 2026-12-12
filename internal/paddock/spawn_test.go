@@ -3,9 +3,11 @@ package paddock
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -429,4 +431,261 @@ extra_args = ["--add-dir", "/role-a", "--add-dir=/role-b"]
 			t.Fatalf("joined command = %q, want %q", run[4], wantCmd)
 		}
 	})
+}
+
+const spawnIdentityRoleTOML = `name = "coder"
+default_kind = "claude"
+`
+
+// stubLiveSpawnPane stubs runCmd (pane split + agent start) and fetchSnapshot,
+// recording call order so tests can assert the terminal_id anchor is captured
+// before the agent launches.
+func stubLiveSpawnPane(t *testing.T, paneID, terminalID string) *[]string {
+	t.Helper()
+	var order []string
+	stubRunCmd(t, func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		order = append(order, name+" "+strings.Join(args, " "))
+		if len(args) >= 2 && args[0] == "pane" && args[1] == "split" {
+			return []byte(fmt.Sprintf(`{"result":{"pane":{"workspace_id":"w1","tab_id":"t1","pane_id":%q}}}`, paneID)), nil
+		}
+		return []byte(`{}`), nil
+	})
+	orig := fetchSnapshot
+	fetchSnapshot = func(context.Context) (Snapshot, error) {
+		order = append(order, "herdr api snapshot")
+		return Snapshot{Panes: []Pane{{PaneID: paneID, TerminalID: terminalID, WorkspaceID: "w1", TabID: "t1"}}}, nil
+	}
+	t.Cleanup(func() { fetchSnapshot = orig })
+	return &order
+}
+
+func spawnIdentityRequest(t *testing.T, paneState string) SpawnRequest {
+	t.Helper()
+	return SpawnRequest{
+		Role:        "coder",
+		RoleSources: writeSpawnRole(t, spawnIdentityRoleTOML),
+		Purpose:     "identity test",
+		CWD:         "/tmp/work",
+		StateFile:   paneState,
+	}
+}
+
+func TestSpawnIdentityDryRunPreview(t *testing.T) {
+	stubFetchSnapshot(t, nil)
+	stubRunCmd(t, func(context.Context, string, ...string) ([]byte, error) {
+		t.Error("runCmd must not be called during --dry-run")
+		return nil, errors.New("unexpected runCmd")
+	})
+	stateFile := filepath.Join(t.TempDir(), "state.json")
+	req := spawnIdentityRequest(t, stateFile)
+	req.DryRun = true
+	req.RunID = "run-1"
+	req.WorkItemID = "wi-1"
+	req.Ref = "gh:org/repo#12"
+	req.ParentRun = "run-0"
+	req.Mode = "fleet"
+
+	res, err := Spawn(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Spawn dry-run failed: %v", err)
+	}
+	if !res.DryRun {
+		t.Fatal("expected DryRun result")
+	}
+	if res.RunID != "run-1" || res.WorkItemID != "wi-1" || res.ParentRun != "run-0" ||
+		res.Ref != "gh:org/repo#12" || res.Mode != "fleet" {
+		t.Fatalf("unexpected identity fields: %+v", res)
+	}
+	if err := ValidateIdentifier(res.AttemptID); err != nil {
+		t.Fatalf("preview attempt_id %q invalid: %v", res.AttemptID, err)
+	}
+	if _, err := os.Stat(stateFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("dry-run must not mutate state.json (stat err = %v)", err)
+	}
+}
+
+func TestSpawnIdentityValidationBeforeSideEffects(t *testing.T) {
+	t.Setenv("HERDR_ENV", "1")
+	var runCalls int
+	stubRunCmd(t, func(context.Context, string, ...string) ([]byte, error) {
+		runCalls++
+		return nil, errors.New("unexpected runCmd")
+	})
+	stubFetchSnapshot(t, nil)
+	stateFile := filepath.Join(t.TempDir(), "state.json")
+	req := spawnIdentityRequest(t, stateFile)
+	req.RunID = "../escape"
+	req.WorkItemID = "wi-1"
+
+	if _, err := Spawn(context.Background(), req); err == nil {
+		t.Fatal("expected validation error, got nil")
+	}
+	if runCalls != 0 {
+		t.Fatalf("runCmd called %d times despite invalid identity", runCalls)
+	}
+	if _, err := os.Stat(stateFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state.json must not be created on validation failure (stat err = %v)", err)
+	}
+}
+
+func TestSpawnIdentityLiveCapturesTerminalID(t *testing.T) {
+	t.Setenv("HERDR_ENV", "1")
+	paneID := "w1:p9"
+	order := stubLiveSpawnPane(t, paneID, "term-42")
+	stateFile := filepath.Join(t.TempDir(), "state.json")
+	req := spawnIdentityRequest(t, stateFile)
+	req.RunID = "run-1"
+	req.WorkItemID = "wi-1"
+	req.Ref = "gh:org/repo#12"
+	req.ParentRun = "run-0"
+	req.Mode = "swarm"
+	req.Purpose = "live identity"
+
+	res, err := Spawn(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Spawn failed: %v", err)
+	}
+	if res.PaneID != paneID || res.RunID != "run-1" || res.WorkItemID != "wi-1" ||
+		res.ParentRun != "run-0" || res.Ref != "gh:org/repo#12" || res.Mode != "swarm" {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	if err := ValidateIdentifier(res.AttemptID); err != nil {
+		t.Fatalf("attempt_id %q invalid: %v", res.AttemptID, err)
+	}
+
+	snapIdx, startIdx := -1, -1
+	for i, c := range *order {
+		if c == "herdr api snapshot" {
+			snapIdx = i
+		}
+		if strings.HasPrefix(c, "herdr agent start ") {
+			startIdx = i
+		}
+	}
+	if snapIdx < 0 || startIdx < 0 || snapIdx > startIdx {
+		t.Fatalf("terminal_id snapshot (idx %d) must precede agent start (idx %d): %q", snapIdx, startIdx, *order)
+	}
+
+	st, err := LoadState(stateFile)
+	if err != nil {
+		t.Fatalf("LoadState failed: %v", err)
+	}
+	meta := st.ByPaneID[paneID]
+	want := RoleMeta{
+		Role: "coder", Purpose: "live identity",
+		RunID: "run-1", WorkItemID: "wi-1", AttemptID: res.AttemptID,
+		ParentRun: "run-0", Ref: "gh:org/repo#12", Mode: "swarm",
+		TerminalID: "term-42",
+	}
+	if meta != want {
+		t.Fatalf("persisted meta = %+v, want %+v", meta, want)
+	}
+}
+
+func TestSpawnIdentityLiveFailsClosed(t *testing.T) {
+	paneID := "w1:p9"
+	tests := []struct {
+		name    string
+		snap    *Snapshot
+		snapErr error
+		wantErr string
+	}{
+		{
+			name:    "snapshot lookup error",
+			snapErr: errors.New("herdr api snapshot: boom"),
+			wantErr: "terminal_id",
+		},
+		{
+			name:    "pane missing from snapshot",
+			snap:    &Snapshot{Panes: []Pane{{PaneID: "w1:other", TerminalID: "term-x"}}},
+			wantErr: "not found",
+		},
+		{
+			name:    "empty terminal_id",
+			snap:    &Snapshot{Panes: []Pane{{PaneID: paneID, TerminalID: ""}}},
+			wantErr: "empty terminal_id",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("HERDR_ENV", "1")
+			var order []string
+			stubRunCmd(t, func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				order = append(order, name+" "+strings.Join(args, " "))
+				if len(args) >= 2 && args[0] == "pane" && args[1] == "split" {
+					return []byte(fmt.Sprintf(`{"result":{"pane":{"workspace_id":"w1","tab_id":"t1","pane_id":%q}}}`, paneID)), nil
+				}
+				return []byte(`{}`), nil
+			})
+			orig := fetchSnapshot
+			fetchSnapshot = func(context.Context) (Snapshot, error) {
+				if tt.snapErr != nil {
+					return Snapshot{}, tt.snapErr
+				}
+				return *tt.snap, nil
+			}
+			t.Cleanup(func() { fetchSnapshot = orig })
+
+			stateFile := filepath.Join(t.TempDir(), "state.json")
+			req := spawnIdentityRequest(t, stateFile)
+			req.RunID = "run-1"
+			if _, err := Spawn(context.Background(), req); err == nil {
+				t.Fatal("expected fail-closed error, got nil")
+			} else if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error %q does not contain %q", err, tt.wantErr)
+			}
+			for _, c := range order {
+				if strings.HasPrefix(c, "herdr agent ") {
+					t.Fatalf("agent must not launch on anchor failure, calls: %q", order)
+				}
+			}
+			if _, err := os.Stat(stateFile); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("state.json must not be written on anchor failure (stat err = %v)", err)
+			}
+		})
+	}
+}
+
+func TestSpawnIdentityNonRunSpawnClearsStale(t *testing.T) {
+	t.Setenv("HERDR_ENV", "1")
+	paneID := "w1:p9"
+	stubFetchSnapshot(t, nil) // non-run spawn must not fetch a snapshot
+	stateFile := filepath.Join(t.TempDir(), "state.json")
+	st := State{}
+	SetRoleMeta(&st, paneID, RoleMeta{
+		Role: "old", Purpose: "stale",
+		RunID: "run-old", WorkItemID: "wi-old", AttemptID: "att-old",
+		ParentRun: "run-older", Ref: "ref-old", Mode: "fleet",
+		TerminalID: "term-old",
+	})
+	if err := SaveState(stateFile, st); err != nil {
+		t.Fatal(err)
+	}
+
+	var order []string
+	stubRunCmd(t, func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		order = append(order, name+" "+strings.Join(args, " "))
+		if len(args) >= 2 && args[0] == "pane" && args[1] == "split" {
+			return []byte(fmt.Sprintf(`{"result":{"pane":{"workspace_id":"w1","tab_id":"t1","pane_id":%q}}}`, paneID)), nil
+		}
+		return []byte(`{}`), nil
+	})
+
+	req := spawnIdentityRequest(t, stateFile)
+	res, err := Spawn(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Spawn failed: %v", err)
+	}
+	if res.RunID != "" || res.WorkItemID != "" || res.AttemptID != "" ||
+		res.ParentRun != "" || res.Ref != "" || res.Mode != "" {
+		t.Fatalf("non-run spawn must not emit identity: %+v", res)
+	}
+	loaded, err := LoadState(stateFile)
+	if err != nil {
+		t.Fatalf("LoadState failed: %v", err)
+	}
+	meta := loaded.ByPaneID[paneID]
+	if meta != (RoleMeta{Role: "coder", Purpose: "identity test"}) {
+		t.Fatalf("stale identity must be cleared, got %+v", meta)
+	}
 }

@@ -63,3 +63,98 @@ func TestBuildAndFilterEntries(t *testing.T) {
 		t.Fatalf("unexpected filtered result: %+v", onlyReviewers)
 	}
 }
+
+func runFilterFixture(t *testing.T) (Snapshot, State) {
+	t.Helper()
+	raw := []byte(`{
+		"result": {
+			"snapshot": {
+				"workspaces": [
+					{"workspace_id": "w1", "label": "run workspace"}
+				],
+				"tabs": [
+					{"tab_id": "w1:t1", "workspace_id": "w1", "label": "1"}
+				],
+				"panes": [
+					{"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "terminal_id": "term-live-1", "cwd": "/repo", "agent": "claude", "agent_status": "working"},
+					{"pane_id": "w1:p2", "tab_id": "w1:t1", "workspace_id": "w1", "terminal_id": "term-live-2", "cwd": "/repo", "agent": "devin", "agent_status": "idle"},
+					{"pane_id": "w1:p3", "tab_id": "w1:t1", "workspace_id": "w1", "terminal_id": "term-live-3", "cwd": "/repo", "agent_status": "unknown"}
+				],
+				"agents": [
+					{"pane_id": "w1:p1", "agent": "claude", "name": "coder-1", "agent_status": "working"},
+					{"pane_id": "w1:p2", "agent": "devin", "name": "devin-1", "agent_status": "idle"}
+				]
+			}
+		}
+	}`)
+	snap, err := ParseSnapshot(raw)
+	if err != nil {
+		t.Fatalf("ParseSnapshot failed: %v", err)
+	}
+	st := State{
+		ByPaneID: map[string]RoleMeta{
+			// verified: recorded terminal_id matches the live pane
+			"w1:p1": {Role: "coder", RunID: "run-1", WorkItemID: "wi-1", AttemptID: "att-1", TerminalID: "term-live-1"},
+			// stale: pane ID was reused, terminal_id differs
+			"w1:p2": {Role: "reviewer", RunID: "run-1", AttemptID: "att-2", TerminalID: "term-old-2"},
+			// missing anchor: run identity without terminal_id
+			"w1:p3": {Role: "runner", RunID: "run-1", AttemptID: "att-3"},
+		},
+		ByAgentName: map[string]RoleMeta{
+			// different run entirely
+			"devin-1": {Role: "reviewer", RunID: "run-2", AttemptID: "att-4", TerminalID: "term-live-2"},
+		},
+	}
+	return snap, st
+}
+
+func TestFilterRunIDVerifiedMatch(t *testing.T) {
+	snap, st := runFilterFixture(t)
+	entries := BuildEntries(snap, st)
+
+	got := FilterEntries(entries, Filter{RunID: "run-1"})
+	if len(got) != 1 || got[0].PaneID != "w1:p1" {
+		t.Fatalf("Filter{RunID: run-1} = %+v, want only w1:p1", got)
+	}
+
+	got = FilterEntries(entries, Filter{RunID: "run-1", AgentsOnly: true})
+	if len(got) != 1 || got[0].PaneID != "w1:p1" || got[0].AgentKind != "claude" {
+		t.Fatalf("Filter{RunID: run-1, AgentsOnly} = %+v, want only w1:p1", got)
+	}
+
+	got = FilterEntries(entries, Filter{RunID: "run-2"})
+	if len(got) != 0 {
+		t.Fatalf("Filter{RunID: run-2} = %+v, want empty (w1:p2's pane meta shadows the agent-name run-2 entry and its anchor is stale)", got)
+	}
+}
+
+func TestFilterRunIDExcludesStaleMissingAndAbsent(t *testing.T) {
+	snap, st := runFilterFixture(t)
+	entries := BuildEntries(snap, st)
+
+	// w1:p2 recorded terminal_id differs from live (pane reuse) -> excluded.
+	// w1:p3 recorded terminal_id is empty -> excluded.
+	// A state entry whose pane is absent from the snapshot never builds an
+	// Entry at all -> excluded.
+	st.ByPaneID["w9:p9"] = RoleMeta{Role: "ghost", RunID: "run-1", AttemptID: "att-5", TerminalID: "term-live-1"}
+	entries = BuildEntries(snap, st)
+
+	got := FilterEntries(entries, Filter{RunID: "run-1"})
+	if len(got) != 1 || got[0].PaneID != "w1:p1" {
+		t.Fatalf("stale/missing/absent entries must be excluded, got %+v", got)
+	}
+	for _, e := range got {
+		if e.PaneID == "w1:p2" || e.PaneID == "w1:p3" || e.PaneID == "w9:p9" {
+			t.Fatalf("excluded pane %s leaked into results: %+v", e.PaneID, got)
+		}
+	}
+}
+
+func TestFilterRunIDNoFilterKeepsAll(t *testing.T) {
+	snap, st := runFilterFixture(t)
+	entries := BuildEntries(snap, st)
+	got := FilterEntries(entries, Filter{})
+	if len(got) != len(entries) {
+		t.Fatalf("empty RunID filter changed results: %d -> %d", len(entries), len(got))
+	}
+}

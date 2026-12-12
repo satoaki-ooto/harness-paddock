@@ -12,6 +12,17 @@ import (
 type RoleMeta struct {
 	Role    string `json:"role"`
 	Purpose string `json:"purpose,omitempty"`
+	// Reserved for workflow-aware spawns; populated by later stages.
+	Workflow   string `json:"workflow,omitempty"`
+	Slot       string `json:"slot,omitempty"`
+	RunID      string `json:"run_id,omitempty"`
+	WorkItemID string `json:"wi_id,omitempty"`
+	AttemptID  string `json:"attempt_id,omitempty"`
+	ParentRun  string `json:"parent_run,omitempty"`
+	Ref        string `json:"ref,omitempty"`
+	Mode       string `json:"mode,omitempty"`
+	// TerminalID anchors the entry to the live pane's terminal_id.
+	TerminalID string `json:"terminal_id,omitempty"`
 }
 
 type State struct {
@@ -67,7 +78,31 @@ func SaveState(path string, st State) error {
 	return writeFileAtomic(dir, path, data)
 }
 
+// SetRole updates only Role and Purpose, preserving any recorded
+// identity/lineage/anchor fields on the existing entry.
 func SetRole(st *State, target string, meta RoleMeta) {
+	if isPaneID(target) {
+		if st.ByPaneID == nil {
+			st.ByPaneID = make(map[string]RoleMeta)
+		}
+		existing := st.ByPaneID[target]
+		existing.Role = meta.Role
+		existing.Purpose = meta.Purpose
+		st.ByPaneID[target] = existing
+		return
+	}
+	if st.ByAgentName == nil {
+		st.ByAgentName = make(map[string]RoleMeta)
+	}
+	existing := st.ByAgentName[target]
+	existing.Role = meta.Role
+	existing.Purpose = meta.Purpose
+	st.ByAgentName[target] = existing
+}
+
+// SetRoleMeta replaces the target's entry completely, clearing any fields
+// absent from meta (used by spawn so stale identity never survives).
+func SetRoleMeta(st *State, target string, meta RoleMeta) {
 	if isPaneID(target) {
 		if st.ByPaneID == nil {
 			st.ByPaneID = make(map[string]RoleMeta)
