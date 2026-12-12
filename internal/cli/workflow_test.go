@@ -330,6 +330,9 @@ func TestWorkflowCLIMissingExplicitWorkflowsDir(t *testing.T) {
 func TestWorkflowCLIDefaultDirsMayBeMissing(t *testing.T) {
 	t.Setenv("PADDOCK_WORKFLOWS_DIR", "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	// Run outside the repo so upward project discovery (.paddock/workflows)
+	// finds nothing — this repo ships its own starter workflow.
+	t.Chdir(t.TempDir())
 
 	code, stdout, _ := execWorkflow("list", "--json")
 	if code != 0 {

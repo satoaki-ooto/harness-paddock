@@ -15,6 +15,13 @@ Informal backlog and future direction for `harness-paddock` (`pdk` / `pdkctl`). 
   - Phase 1: Issue #10 (Merged in PR #13)
   - Phase 2: Issue #11 (Merged in PR #15)
   - Phase 3: Issue #12 (Merged in PR #16)
+- **Workflow Definitions, Role Binding & Run Identity (Phase 1)**: Layered workflow definitions (`.paddock/workflows/*.md` -> `~/.config/paddock/workflows/*.md`, `--workflows-dir` / `PADDOCK_WORKFLOWS_DIR` overrides) with `+++` flat frontmatter slot-to-role bindings and `## for: <slot>` sections; `pdk workflow list|get|validate`; `pdk spawn --workflow/--slot` slot resolution and `Role -> Workflow -> Task` prompt composition; run/WI/attempt identity + lineage (`--run`, `--wi`, `--ref`, `--parent-run`, `--mode`) persisted in `state.json` with `terminal_id` anchors; `pdk context` pane self-identity lookup; `pdk list --run/--workflow` filtering; `.paddock/workflows/issue-to-pr.md` starter workflow distilled from `docs/workflow/team-development.md`, docs/skill sync, and live `HERDR_ENV=1` E2E verification.
+  - Design Doc: [docs/design/2026-12-12-workflow-definitions-and-run-identity.md](design/2026-12-12-workflow-definitions-and-run-identity.md) (PR #20; Stage 4/5 split in PR #21)
+  - Stage 1: Issue #22 (Merged in PR #28)
+  - Stage 2: Issue #23 (Merged in PR #27)
+  - Stage 3: Issue #24 (Merged in PR #32)
+  - Stage 4: Issue #25 (Merged in PR #31)
+  - Stage 5: Issue #26
 
 ## Architecture Direction: Heterogeneous Fleet & Swarm Foundation
 
@@ -39,12 +46,6 @@ Base:    pdk spawn / worktree (wt) / Role TOML / placement primitives (existing)
 - **Threat model**: Guardrails prevent accidental drift and skipped checks, not adversarial bypass.
 
 ## Active Design & Phased Foundation
-
-### Phase 1: Workflow Definitions, Role Binding & Run Identity (Draft Design Doc)
-- **Design Doc**: [docs/design/2026-12-12-workflow-definitions-and-run-identity.md](design/2026-12-12-workflow-definitions-and-run-identity.md)
-- **Covers**:
-  - **Upper (Workflow Definitions)** *(formerly Candidate #6)*: Layered workflow definitions (`.paddock/workflows/` -> `~/.config/paddock/workflows/`), `pdk workflow list|get|validate`, role-to-slot binding, and `pdk spawn --workflow <name> [--slot <slot>]` prompt composition without coupling workflow steps into Role TOMLs.
-  - **Pillar 1 (Run / WI / Attempt Identity & Lineage)** *(run-level lineage via `parent_run`; pane-level parent tracking stays in Independent Candidates)*: First-class `run_id`, `wi_id`, `attempt_id`, optional `parent_run`, optional opaque external `ref`, and `mode` (`fleet` / `swarm`) recorded in `state.json`, resolved by child agents/hooks via `$HERDR_PANE_ID` (`pdk context`), and filterable via `pdk list`.
 
 ### Phase 2: Shared Ledger, Join Gates & External Guardrail Evaluator (Planned)
 - **Pillar 3 — Shared Event Ledger, Review Gates & Project Memory** *(unifies former Candidates #5 and #8)*:

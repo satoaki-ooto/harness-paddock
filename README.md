@@ -11,7 +11,9 @@ A lightweight Go CLI for role-based AI coding agent orchestration on top of [Her
 | **Pane** | A split terminal frame inside a tab (hosts a shell or agent) | `w1Q:p1` |
 | **Agent (`kind`)** | The coding agent binary running in a pane | `claude`, `agy`, `devin`, `droid`, `pi`, `pig`, `octet` |
 | **Role** | A reusable role blueprint defined in TOML (purpose, default kind, model/effort, `extra_args`, instructions) | `planner`, `tech-lead`, `researcher`, `reviewer`, `coder`, `inspector` |
-| **State (`state.json`)** | Runtime mapping of active panes/agents to assigned roles and purposes | `~/.local/state/paddock/state.json` |
+| **Workflow** | A layered Markdown definition binding role names to workflow slots plus shared/per-slot prompt context | `issue-to-pr` |
+| **Run / Work Item** | Optional execution correlation recorded at spawn: `run_id` groups related spawns, `wi_id` names a work item inside a run, `attempt_id` identifies one spawn attempt | `run-17f3a2c9-1b2c3d4e`, `wi-1`, `att-17f3a2c9-9f8e7d6c` |
+| **State (`state.json`)** | Runtime mapping of active panes/agents to assigned roles, purposes, and run identity | `~/.local/state/paddock/state.json` |
 | **Skill (`SKILL.md`)** | Instructions teaching a parent agent how to drive `pdk` | `~/.agents/skills/.../SKILL.md` |
 
 ## Configuration & State Paths
@@ -19,6 +21,10 @@ A lightweight Go CLI for role-based AI coding agent orchestration on top of [Her
 - **Role definitions** (merged in priority order; project overrides global on name collision):
   1. `.paddock/roles/*.toml` (searched upward from `cwd` to `.git`)
   2. `~/.config/paddock/roles/*.toml` (or `$XDG_CONFIG_HOME/paddock/roles/*.toml`)
+- **Workflow definitions** (same project-over-global precedence; project wins on name collision):
+  1. `.paddock/workflows/*.md` (searched upward from `cwd` to `.git`)
+  2. `~/.config/paddock/workflows/*.md` (or `$XDG_CONFIG_HOME/paddock/workflows/*.md`)
+  - `PADDOCK_WORKFLOWS_DIR` replaces discovery entirely; `--workflows-dir` overrides per command.
 - **Runtime state**:
   - `~/.local/state/paddock/state.json` (override with `--state-file` or `$PADDOCK_STATE_FILE`)
 
@@ -87,6 +93,89 @@ pdk spawn --role coder --dry-run   # prints planned wt/herdr commands with resol
 - **`--` inside `extra_args`**: a literal `--` stops flag scanning; tokens at and after it are treated as positional and skip duplicate/reserved checks. CLI trailing args are concatenated after role `extra_args`, so a `--` in `extra_args` also makes the target agent CLI treat trailing CLI flags as positional.
 - **Short aliases**: the reserved-flag guard only recognizes the long flags (`--model`, `--effort`, `--thinking`, `--reasoning`); short aliases such as `-m` are not detected.
 - **Untrusted repositories**: `.paddock/roles/*.toml` in a cloned repo can declare arbitrary `extra_args`. Run `pdk` inside a process-level sandbox (e.g. `nono`) when working on untrusted repositories.
+
+## Workflow Definitions (`*.md`)
+
+Workflow files live in `.paddock/workflows/` (project) or `~/.config/paddock/workflows/` (global) and use a flat `+++`-delimited TOML frontmatter plus a Markdown body:
+
+```markdown
++++
+name = "issue-to-pr"
+description = "Issue -> OpenSpec Change -> parallel implementation -> PR"
+default_mode = "fleet"
+slot_planner = "planner"
+slot_coder = "coder"
+slot_reviewer = "reviewer"
++++
+
+# Shared Commander overview (injected into every slot's prompt)
+
+## for: coder
+
+Coder-specific guardrails ...
+```
+
+- **Frontmatter keys**: `name` and `description` are required; `default_mode` is `fleet` or `swarm` (default `fleet`); `version` is optional; `slot_<slot> = "<role>"` binds a slot identifier to an existing role name. Slot and workflow names must match `^[a-z0-9][a-z0-9._-]{0,63}$`.
+- **Body**: the shared section (everything before the first `## for:` heading) plus one section per `## for: <slot>` heading (headings inside fenced code blocks are ignored). `pdk spawn --workflow <name> --slot <slot>` injects the shared section plus only the matching slot section.
+- Role TOMLs stay workflow-agnostic — workflows reference roles by name and never modify them.
+
+```bash
+pdk workflow list                 # NAME SCOPE DEFAULT_MODE DESCRIPTION PATH (--json for machine-readable)
+pdk workflow get issue-to-pr      # full definition + body
+pdk workflow get issue-to-pr --slot coder   # bound role + shared & coder sections only
+pdk workflow validate             # validate all discovered workflows (exit 0 = valid)
+pdk workflow validate issue-to-pr # validate one workflow
+pdk workflow validate --roles-dir /path/to/roles   # check slot bindings against a custom role dir
+```
+
+`validate` checks frontmatter syntax, required fields, `default_mode`, slot identifier syntax, that every `slot_<slot>` references a role resolvable from the role sources (`--roles-dir`, else project `.paddock/roles/` -> global `~/.config/paddock/roles/`), and that every `## for: <slot>` heading names a declared slot. The starter workflow `.paddock/workflows/issue-to-pr.md` binds the standard team roles (`planner`, `tech-lead`, `researcher`, `coder`, `reviewer`, `coordinator`), so it validates only where those roles are installed.
+
+## Run Identity & Workflow-Aware Spawn
+
+`pdk spawn` accepts run-identity flags that are recorded in `state.json` and surfaced in `SpawnResult` (JSON and text output):
+
+| Flag | Meaning |
+|---|---|
+| `--workflow <name>` | Workflow definition to apply (resolves slot-bound role, injects workflow context, activates a run) |
+| `--slot <slot>` | Workflow slot identifier (requires `--workflow`; resolves `--role` from the slot binding) |
+| `--workflows-dir <dir>` | Override workflow discovery (skips `PADDOCK_WORKFLOWS_DIR` and project/global merge) |
+| `--run <id>` | Run ID grouping related spawns (auto-generated when `--workflow` is given without `--run`) |
+| `--wi <id>` | Work item ID inside the run |
+| `--ref <ref>` | Opaque external reference (e.g. a ticket key; <=256 bytes, no control chars) |
+| `--parent-run <id>` | Parent run ID for lineage |
+| `--mode fleet\|swarm` | Execution mode metadata (defaults to the workflow's `default_mode`) |
+
+Rules:
+
+- `--wi`, `--ref`, `--parent-run`, and `--mode` require an active run (`--run` or `--workflow`). IDs must match `^[a-z0-9][a-z0-9._-]{0,63}$`; a fresh `attempt_id` (`att-<unix>-<rand>`) is generated per spawn whenever a run is active.
+- With `--workflow` + `--slot`, the role resolves from the slot binding; passing a conflicting `--role` fails fast. With `--workflow` + `--role` and no `--slot`, exactly one matching slot is auto-selected, zero matches inject only the shared section, and multiple matches fail fast asking for `--slot`.
+- The delivered prompt is composed deterministically as **Role instructions -> Workflow context (shared + slot) -> `--task`**; workflow context is delivered even when `--task` is omitted. Non-native kinds (`pig`, `octet`) fail fast when workflow context is non-empty.
+- `--dry-run` previews the resolved role/slot and planned commands fully offline, including generated run/attempt IDs that are not persisted.
+- `state.json` records `workflow`, `slot`, `run_id`, `wi_id`, `attempt_id`, `parent_run`, `ref`, `mode`, and the pane's `terminal_id` anchor; `pdk role set` preserves identity fields.
+
+```bash
+pdk spawn --workflow issue-to-pr --slot coder --wi wi-1 --ref "gh:org/repo#26" \
+  --task "Implement tasks 1.1-1.2" --dry-run --json
+pdk spawn --branch feat/x --role coder --run run-abc123 --wi wi-2 --task "..."
+```
+
+Filter live panes by run or workflow (entries match only while their recorded `terminal_id` anchor verifies against the live pane):
+
+```bash
+pdk list --run run-abc123
+pdk list --workflow issue-to-pr --agents-only --json
+```
+
+### `pdk context` — pane self-identity
+
+A spawned agent (or hook) can inspect its own recorded identity from inside its pane:
+
+```bash
+pdk context          # pane_id, role, purpose, workflow, slot, run_id, wi_id, attempt_id, ...
+pdk context --json   # machine-readable PaneContext
+```
+
+Resolution uses `$HERDR_PANE_ID` + `state.json` (honoring `PADDOCK_STATE_FILE`, override with `--state-file`) and verifies the recorded `terminal_id` against the live Herdr snapshot, so it requires `HERDR_ENV=1`. It fails closed — naming the consulted state file — when `HERDR_ENV != 1`, `HERDR_PANE_ID` is unset/untracked, or the anchor is stale (pane ID reuse).
 
 ## Spawn Placement (`--target` / `--tab` / `--direction`)
 
@@ -168,6 +257,12 @@ pdk skill uninstall --agent claude       # remove installed skill
 pdk list
 pdk list --agents-only
 pdk list --role reviewer --json
+pdk list --run run-abc123 --workflow issue-to-pr   # filter by run identity / workflow
+
+# 1b. Inspect and validate workflow definitions
+pdk workflow list
+pdk workflow get issue-to-pr --slot coder
+pdk workflow validate issue-to-pr
 
 # 2. Inspect and assign roles
 pdk role list
@@ -182,6 +277,13 @@ pdk spawn --branch feat/auth --create --role coder --task "..."
 pdk spawn --role reviewer --target tab --tab-label review --task "..."   # dedicated tab
 pdk spawn --role reviewer --tab <tab_id> --direction right --task "..."  # split inside existing tab
 
-# 4. Close a paddock-managed pane/agent and clean up state.json
+# 3b. Spawn with a workflow slot and run identity
+pdk spawn --workflow issue-to-pr --slot coder --wi wi-1 --ref "gh:org/repo#26" \
+  --task "Implement the assigned Work Item" --wait --json
+
+# 4. Inspect own identity from inside a spawned pane (requires HERDR_ENV=1)
+pdk context --json
+
+# 5. Close a paddock-managed pane/agent and clean up state.json
 pdk close inspector-w0p6
 ```

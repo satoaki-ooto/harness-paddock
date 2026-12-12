@@ -1,6 +1,6 @@
 ---
 name: paddock
-description: "Orchestrate role-assigned coding agents across Herdr panes and worktrunk (wt) worktrees using pdk / pdkctl. Use when the user asks to inspect running agents/roles, spawn role-based child agents (claude, agy, devin, droid, pi, pig, octet), delegate worktree tasks with roles, or safely close finished paddock-managed agents. Requires HERDR_ENV=1."
+description: "Orchestrate role-assigned coding agents across Herdr panes and worktrunk (wt) worktrees using pdk / pdkctl. Use when the user asks to inspect running agents/roles, spawn role-based child agents (claude, agy, devin, droid, pi, pig, octet), delegate worktree tasks with roles or workflow slots, or safely close finished paddock-managed agents. Requires HERDR_ENV=1."
 ---
 
 # Paddock (`pdk` / `pdkctl`)
@@ -30,7 +30,8 @@ pdk list --agents-only
 
 - Roles are merged in priority order: project `.paddock/roles/*.toml` -> global `~/.config/paddock/roles/*.toml`.
 - Inspect a role with `pdk role get <role>` — output shows `model`, `effort`, and `extra_args` alongside the instructions (`--instructions-only` prints only the instructions body; `--json` for machine-readable output).
-- Filter active panes/agents with `--workspace <id|label>`, `--worktree <path>`, `--role <role>`, `--kind <kind>`, or `--json`.
+- Filter active panes/agents with `--workspace <id|label>`, `--worktree <path>`, `--role <role>`, `--kind <kind>`, `--run <run-id>`, `--workflow <name>`, or `--json`. `--run`/`--workflow` match only entries whose recorded `terminal_id` anchor still verifies against the live pane (stale pane-ID reuse is excluded).
+- Inspect workflow definitions with `pdk workflow list [--json]` and `pdk workflow get <name> [--slot <slot>] [--json]`; validate them offline with `pdk workflow validate [<name>] [--json]` (`--workflows-dir` / `--roles-dir` override discovery). Workflows live in `.paddock/workflows/*.md` -> `~/.config/paddock/workflows/*.md` (project wins on name collision; `PADDOCK_WORKFLOWS_DIR` replaces discovery).
 
 ## 2. Spawn a role-assigned agent
 
@@ -86,6 +87,23 @@ pdk spawn --role "<role>" --tab "<tab-id|label>" [--direction right|down] \
 - Rules: `--branch` cannot combine with any placement flag (`--target`, `--tab`, `--tab-label`, `--direction` — even explicit defaults); `--target tab` rejects `--tab` and explicit `--direction`; `--tab-label` requires `--target tab`; empty `--tab`/`--tab-label` are rejected. `--target pane --tab <id|label>` is valid.
 - `--tab` resolves inside the current workspace only: exact `tab_id` first, then a unique exact label — ambiguous labels and empty tabs fail fast; prefer `tab_id` when a label matches multiple tabs.
 
+### Workflow slots and run identity
+
+Prefer `--workflow`/`--slot` over repeating orchestration rules in `--task`: the spawned agent receives `Role instructions -> Workflow context (shared + matching ## for: <slot> section) -> --task`, and workflow context is delivered even when `--task` is omitted.
+
+```bash
+# Resolve the role from the workflow's slot binding (planner/tech-lead/researcher/coder/reviewer/coordinator for issue-to-pr)
+pdk spawn --workflow "<name>" --slot "<slot>" \
+  --run "<run-id>" --wi "<wi-id>" --ref "<external-ref>" --parent-run "<run-id>" --mode fleet|swarm \
+  --task "<self-contained task instructions>" --wait --json
+```
+
+- `--slot` requires `--workflow`; with `--workflow` + `--slot` the role resolves from the slot binding (a conflicting `--role` fails fast). With `--workflow` + `--role` and no `--slot`, exactly one matching slot is auto-selected, zero matches inject only the shared section, and multiple matches fail fast asking for `--slot`. Omitting both `--role` and `--slot` fails fast.
+- `--run`/`--wi`/`--ref`/`--parent-run`/`--mode` record run identity in `state.json` and `SpawnResult`; `--wi`, `--ref`, `--parent-run`, and `--mode` require an active run (`--run` or `--workflow`). IDs must match `^[a-z0-9][a-z0-9._-]{0,63}$` (`--ref` allows any non-empty string up to 256 bytes without control characters). When `--workflow` is given without `--run`, a `run-<unix>-<rand>` ID is auto-generated — reuse the returned `run_id` via `--run` to correlate spawns in the same run; every spawn gets a fresh `attempt_id`.
+- `--mode` defaults to the workflow's `default_mode` when unset. `--workflows-dir <dir>` overrides workflow discovery for the spawn.
+- Non-native kinds (`pig`, `octet`) fail fast when the resolved workflow context is non-empty — use a Herdr-native kind for workflow spawns.
+- `--dry-run` previews resolved role/slot, generated (non-persisted) run/attempt IDs, and planned commands fully offline.
+
 ## 3. Run multiple agents in parallel and wait safely
 
 When running multiple Herdr-native agents in parallel and waiting for completion:
@@ -101,6 +119,15 @@ Check status and read output before taking any next action:
 pdk list --agents-only
 herdr agent read "<agent-name>" --source recent-unwrapped --lines 120
 ```
+
+A spawned agent can also query its own recorded identity from inside its pane:
+
+```bash
+pdk context          # pane_id, role, purpose, workflow, slot, run_id, wi_id, attempt_id, ...
+pdk context --json   # machine-readable; honors PADDOCK_STATE_FILE, --state-file overrides
+```
+
+`pdk context` resolves `$HERDR_PANE_ID` against `state.json` and verifies the recorded `terminal_id` against the live snapshot, so it requires `HERDR_ENV=1` and fails closed (naming the consulted state file) on untracked panes or stale anchors.
 
 - **`idle` or `done`**: Read the output, verify results (and `git status`/`diff` if code was changed), and summarize for the user.
 - **`blocked`**: The child agent is waiting on an approval or question UI. **Do not approve prompts on the user's behalf and do not force-close the pane.** Read the screen and ask the user how to proceed.
