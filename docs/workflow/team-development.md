@@ -1,40 +1,49 @@
 # Autonomous Orchestration Workflow & Role Architecture
 
-Standard end-to-end multi-agent role topology and workflow for `harness-paddock` (`pdk` / `pdkctl`), covering the full **`Design Doc -> Issue -> Impl`** lifecycle. Refined from `v0.2.0` (PR #5–#7) and `v0.3.0` (Design Doc PR #9, Issues #10–#12, Phase 1 PR #13) dogfooding.
+Standard end-to-end multi-agent role topology and workflow for `harness-paddock` (`pdk` / `pdkctl`), covering the full **`Design Doc -> Issue -> OpenSpec Change -> Impl & PR`** lifecycle. Refined from `v0.2.0` (PR #5–#7) and `v0.3.0` (Design Doc PR #9, Issues #10–#12, Phase 1 PR #13) dogfooding, and integrated with OpenSpec (`schema: issue-driven`).
 
 See [docs/ROADMAP.md](../ROADMAP.md) for upcoming tooling improvements (`paddock-check`, placement primitives, naming conventions, enforced review gates, declarative launch layouts, `pdk workflow`, and project-scoped memory).
 
-## End-to-End Lifecycle (`Design Doc -> Issue -> Impl`)
+## End-to-End Lifecycle (`Design Doc -> Issue -> OpenSpec Change -> Impl & PR`)
+
+A single thread of **verifiable completion** flows downward across all artifacts:
+`Design Doc (Stage verification)` -> `Issue (Done when)` -> `OpenSpec (WHEN/THEN Scenarios & tasks.md verification)` -> `PR (Verification table + Archive + Closes #N)`.
 
 ```mermaid
 flowchart LR
     DD["Track A1: Design Doc<br/>planner (/design-doc-coach) + reviewer + coordinator PR"]
-    IS["Track A2: Issue & Contract Lock<br/>fresh planner (/issue-create) + parallel researcher (/ask) + tech-lead -> gh issue + Milestone"]
-    IM["Track B: Issue -> Impl<br/>Fast-path or Stage 1 -> parallel coder + mandatory reviewer -> coordinator PR/merge"]
+    IS["Track A2: Issue (Intent-only)<br/>fresh planner (/issue-create) + optional researcher -> gh issue + Milestone"]
+    OS["Track B1: OpenSpec Change (1:1)<br/>planner + tech-lead + reviewer PASS -> commit on base branch"]
+    IM["Track B2: Parallel Impl & Archive<br/>per-WI worktree coders + per-WI reviewer -> integrate + tasks.md + openspec archive + final reviewer"]
+    PR["Track B3: Verify & PR<br/>coordinator (/pr-create: Closes #N, Verification, Archive) -> CI/bots -> merge"]
 
-    DD -- "Merged Design Doc<br/>(fresh context boundary)" --> IS
-    IS -- "Contract-locked Issues<br/>+ Milestone" --> IM
+    DD -- "Merged Design Doc<br/>(1 Stage = 1 Issue, fresh context)" --> IS
+    IS -- "Issue with Done when<br/>(1 Issue = 1 Change)" --> OS
+    OS -- "Committed openspec/changes/<N>-<slug>/<br/>(auto-proceed on PASS)" --> IM
+    IM -- "Final reviewer PASS<br/>(incl. archive commit)" --> PR
 ```
 
 - **Context boundary**: Issue creation starts with a fresh `planner` reading only the merged Design Doc and codebase (not the Design Doc wall-climbing transcript), preventing conversation history from leaking into Issues.
-- **Fast-path into Impl**: Because Track A2 already locks technical contracts and Work Item boundaries with `researcher` + `tech-lead`, Track B can skip redundant Stage 1 planning/tech-lead passes when an Issue has no open questions.
+- **Intent-only Issues, Contract-locked OpenSpec Changes**: Issues hold only intent (`Goal`, `Why now`, `Done when`, `Out of scope`, optional `Reproduction` and `References`). Implementation impact, API/error/file-boundary contracts, and parallel task decomposition live in the 1:1 OpenSpec Change (`openspec/changes/<N>-<slug>/`).
+- **Commit-before-branch**: OpenSpec artifacts (`proposal.md`, `specs/`, optional `design.md`, `tasks.md`) are reviewed and committed on the base branch before splitting per-WI worktrees, so every parallel `coder` starts from the same locked spec.
 
 ## Role Topology
 
 ```mermaid
 flowchart TD
     Human["Human"] <--> Lead["worktree-lead / Commander (root repo: base branch)"]
-    Lead --> Planner["planner (read-only: /design-doc-coach, /issue-create, WI split)"]
-    Lead --> TechLead["tech-lead (read-only: contracts, trade-offs, PR escalations)"]
+    Lead --> Planner["planner (/design-doc-coach, /issue-create, OpenSpec change drafting)"]
+    Lead --> TechLead["tech-lead (read-only: design.md contracts, trade-offs, Escalations, PR triage)"]
     TechLead --> Researcher["researcher (read-only: 1 question = 1 session /ask)"]
 
-    Lead --> CoderA["coder A (worktree-1: implement + test + local commit)"]
-    Lead --> CoderB["coder B (worktree-2: parallel WI, implement + test + local commit)"]
+    Lead --> CoderA["coder A (worktree-1: implement + verify + local commit)"]
+    Lead --> CoderB["coder B (worktree-2: parallel WI, implement + verify + local commit)"]
 
-    CoderA --> Reviewer["reviewer (read-only: PASS / FAIL)"]
+    Planner --> Reviewer["reviewer (read-only: PASS / FAIL)"]
+    CoderA --> Reviewer
     CoderB --> Reviewer
 
-    Reviewer -- "PASS" --> Coord["coordinator (claude-sonnet-5-5: git push, PR, bot watch, resolve, merge)"]
+    Reviewer -- "Final PASS (incl. archive)" --> Coord["coordinator (claude-sonnet-5-5: /pr-create, push, bot watch, resolve, merge)"]
     Coord -- "simple bug" --> CoderA
     Coord -- "tech / spec question" --> TechLead
     Coord -- "scope / approval" --> Lead
@@ -44,13 +53,13 @@ flowchart TD
 
 | Role | Workspace | Model Tier | Lifecycle | Permissions & Responsibilities |
 | :--- | :--- | :--- | :--- | :--- |
-| **`worktree-lead`** *(Commander)* | Root repo (base branch) | Standard–High | Session-long | Human interface, overall progress, worktree lifecycle, context/nit handoff & cleanup decisions |
-| **`planner`** | Dedicated tab (root repo) | Standard | Task-scoped (close when doc/drafts done) | Design Doc wall-climbing (`/design-doc-coach`), fresh-session Issue drafting (`/issue-create`), or WI decomposition when an Issue is unsplit (read-only, except writing the approved Design Doc when explicitly authorized) |
+| **`worktree-lead`** *(Commander)* | Root repo (base branch) | Standard–High | Session-long | Human interface, `Done when` entry gate, overall progress, base/WI worktree lifecycle, Escalation stop/routing, context/nit handoff & cleanup decisions |
+| **`planner`** | Dedicated tab (root repo or base-branch worktree) | Standard | Task-scoped (close when doc/artifacts done) | Design Doc wall-climbing (`/design-doc-coach`), fresh-session Issue drafting (`/issue-create`), and Track B1 OpenSpec Change authoring (`proposal.md`, `specs/<cap>/spec.md`, `tasks.md`). Read-only except writing approved Design Docs or `openspec/changes/<N>-<slug>/` |
 | **`researcher`** | Dedicated tab | Medium (`swe-2-1-high`) | Ephemeral (**1 question = 1 session**, close immediately) | Single-question, fact-based codebase & primary-source verification using `/ask` (read-only; emits `CONFIRMED / WRONG / PARTIAL`) |
-| **`tech-lead`** | Dedicated tab | High (`claude-opus-5-5`) | **Phase-scoped (keep alive until phase finishes)** | Lock API/error/file-boundary contracts, evaluate trade-offs, audit Work Item split safety, and resolve PR/bot escalations (read-only; keep alive across Issue finalization or PR escalations to avoid cold restarts) |
-| **`coder`** | Dedicated worktree (parallelizable) | Coding-focused (`swe-2-flash-max`) | Worktree-scoped (keep until WI PASS / integrated) | Implement, test, and create clean local `git commit` for a single Work Item or fix (no `git push`, `merge`, or worktree removal) |
-| **`reviewer`** | Dedicated tab (target worktree) | High (`claude-opus-5-5`) | Gate-scoped (close after PASS) | Independent review of Design Docs, diffs, edge cases, security, and CI; emits PASS/FAIL verdicts (strictly read-only; no git/PR mutations) |
-| **`coordinator`** | Dedicated tab (target worktree) | Mid-tier (`claude-sonnet-5-5`) | **PR-scoped (keep alive from push through merge)** | Post-review delivery: branch/commit/push, PR create/update, CI & AI bot review monitoring, evidence-based bot triage, thread replies/resolution, and authorized PR merge (no source edits) |
+| **`tech-lead`** | Dedicated tab | High (`claude-opus-5-5`) | **Phase-scoped (keep alive until phase finishes)** | Author/lock `design.md` (`Inherited decisions`, `Decisions`, `Risks / Trade-offs`, `Escalation`), lock API/error/file-boundary contracts for parallel WIs in Track B1, and resolve PR/bot escalations (read-only; keep alive across Track B1–B3 as needed to avoid cold restarts) |
+| **`coder`** | Dedicated worktree (parallelizable) | Coding-focused (`swe-2-flash-max`) | Worktree-scoped (keep until WI PASS / integrated) | Implement, run task `検証:` + `mise run ci`, and create clean local `git commit` for a single WI or fix. During integration, updates `tasks.md` checkboxes and creates the separate `chore(openspec): archive <name>` commit (no `git push`, `merge`, or worktree removal) |
+| **`reviewer`** | Dedicated tab (target worktree) | High (`claude-opus-5-5`) | Gate-scoped (close after PASS) | Independent review of Design Docs, OpenSpec Change artifacts (`openspec validate --strict`, `Done when` <-> Scenario coverage, Escalations, WI file boundaries), per-WI diffs, and final integrated + archive commits; emits PASS/FAIL verdicts (strictly read-only; no git/PR mutations) |
+| **`coordinator`** | Dedicated tab (target worktree) | Mid-tier (`claude-sonnet-5-5`) | **PR-scoped (keep alive from push through merge)** | Post-review delivery via `/pr-create`: verify preconditions (`all_done`, no open Escalation, archive present), push branch, create PR (`Closes #N`, `Change`, `Verification`, `Archive`), watch CI & AI bot reviews, triage with evidence, reply/resolve threads, and execute authorized PR merge (no source or spec edits) |
 
 ---
 
@@ -58,67 +67,74 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A0["Stage A1: planner (dedicated tab, /design-doc-coach) — Investigate codebase + 2-step wall-climbing with Human via worktree-lead"] --> A1["Write docs/design/YYYY-MM-DD-slug.md (English) + update docs/ROADMAP.md"]
-    A1 --> A2["MANDATORY GATE: reviewer (dedicated tab, read-only) — Verify claims vs codebase + Mermaid syntax"]
+    A0["Stage A1: planner (dedicated tab, /design-doc-coach) — Investigate codebase + 2-step wall-climbing with Human via worktree-lead"] --> A1["Write docs/design/YYYY-MM-DD-slug.md (Key decisions + Revisit trigger, Stages with verification) + update docs/ROADMAP.md"]
+    A1 --> A2["MANDATORY GATE: reviewer (dedicated tab, read-only) — Verify claims vs codebase + Mermaid syntax + Stage verifiability"]
     A2 -- "FAIL" --> A1Fix["Fix Design Doc findings"] --> A2
     A2 -- "PASS" --> A3["coordinator (dedicated tab) — Feature branch, commit, push, PR, watch CI & bots, triage"]
     A3 -- "Bot / render findings" --> A3Fix["coder fix + reviewer PASS + coordinator push & resolve"] --> A3
     A3 -- "All green & merge authorized" --> A4["coordinator: merge PR -> worktree-lead: git pull --ff-only & close agents"]
-    A4 --> A5["Stage A2 (Fresh Context): new planner (dedicated tab, /issue-create) — Draft 1 Issue per Stage + technical verification checklist"]
-    A5 --> A6["Parallel researcher sessions (1 question = 1 session /ask) — Verify primary sources (CONFIRMED / WRONG / PARTIAL)"]
-    A6 --> A7["tech-lead (keep alive until Issues published) — Lock API/error/file contracts + surface Escalations (E1..En) to Human"]
-    A7 --> A8["Human approves Escalations -> gh issue create (Phase 1..N) + create/attach Milestone -> close tech-lead"]
+    A4 --> A5["Stage A2 (Fresh Context): new planner (dedicated tab, /issue-create) — Draft 1 Intent-only Issue per Stage (Goal, Why now, Done when, Out of scope)"]
+    A5 --> A6{"Need factual / repro check?"}
+    A6 -- "Yes" --> A7["Optional parallel researcher sessions (1 question = 1 session /ask) — Verify repro / primary facts"] --> A8
+    A6 -- "No" --> A8["Gate check: Every Issue has observable Done when & fits 1 OpenSpec Change?"]
+    A8 -- "No (too large)" --> A8Back["Return to Design Doc Stages and split Stage"]
+    A8 -- "Yes" --> A9["Human approves Issue drafts -> gh issue create (Phase 1..N) + create/attach Milestone -> close planner"]
 ```
 
 ### Track A Key Rules
-- **Design Doc review before merge**: Treat Design Docs like code — run `reviewer` (verifying code references and Mermaid parsing) and `coordinator` (PR + CI/bot watch) before merging to `main`.
+- **Design Doc review before merge**: Treat Design Docs like code — run `reviewer` (verifying code references, Mermaid parsing, `Revisit trigger` on `Key decisions`, and verification criteria on every `Stage`) and `coordinator` (PR + CI/bot watch) before merging to `main`.
 - **Fresh context for Issue drafting**: Close the Design Doc `planner` and spawn a new `planner` with `/issue-create` so Issues stand alone from the Design Doc + codebase without relying on prior chat history.
-- **Technical backing before publishing Issues**: Run parallel 1-question `researcher` sessions for primary-source checks, then hand all findings to `tech-lead` (kept alive until Issues are created) to lock exact contracts, test seams, and disjoint file ownership for parallel Phase 2+ Work Items.
+- **Intent-only Issues**: Keep `Implementation scope`, file lists, and internal design out of Issues — those belong in Track B1 (`proposal.md` `Impact` and `design.md`). Bug Issues may skip Stage A1 and include a verified `Reproduction` section directly.
+- **1 Stage = 1 Issue = 1 Change**: If an Issue cannot fit cleanly into one OpenSpec Change, do not split it inside the Issue — return to the Design Doc `Stages` section and split the Stage.
 
 ---
 
-## Track B: `Issue -> Impl` Workflow
+## Track B: `Issue -> OpenSpec Change -> Impl & PR` Workflow
 
 ```mermaid
 flowchart TD
-    Start["Stage 0: worktree-lead (root repo: main) — Read Issue + Design Doc, create base branch"] --> PreLocked{"Issue already contract-locked<br/>& WI split clear?"}
+    Start["Stage B0: worktree-lead (root repo: main) — Read Issue #N + Design Doc, verify Done when exists, create base branch"] --> HasDW{"Issue has observable<br/>Done when?"}
+    HasDW -- "No" --> StopDW["STOP: Do not write proposal; return to Issue/Human to define Done when"]
+    HasDW -- "Yes" --> B1Plan["Stage B1: planner (base-branch worktree) — Create openspec/changes/<N>-<slug>/: proposal.md, specs/<cap>/spec.md (WHEN/THEN), tasks.md (with 検証:)"]
 
-    PreLocked -- "Yes (Fast-path)" --> SplitWT["Stage 2: Create per-WI worktrees from base branch"]
-    PreLocked -- "No" --> Plan["Stage 1a: planner (dedicated tab, read-only) — Split WIs (parallelizable vs serial) + surface Open Questions"]
-    Plan --> ClosePlan["pdk close planner"]
-    ClosePlan --> HasOQ{"Open Questions?"}
-    HasOQ -- "Yes" --> TechLead["Stage 1b: tech-lead (dedicated tab, keep alive through PR if needed) — Lock API & error contracts"]
-    TechLead -. "1 question = 1 session (/ask)" .-> Res1["researcher (dedicated tab, read-only)"]
-    Res1 -. "CONFIRMED / WRONG / PARTIAL" .-> TechLead
-    TechLead --> SplitWT
-    HasOQ -- "No" --> SplitWT
+    B1Plan --> NeedDesign{"Design choices, contracts,<br/>or parallel WI split needed?"}
+    NeedDesign -- "Yes" --> B1TL["tech-lead (keep alive) + 1-question researcher (/ask) — Lock design.md (Inherited decisions, Decisions, Escalation) & disjoint WI file boundaries"]
+    NeedDesign -- "No" --> B1Esc
+    B1TL --> B1Esc{"design.md has<br/>Escalation?"}
 
-    SplitWT --> CoderA["coder A (worktree WI-1) — implement + mise run ci + local commit"]
-    SplitWT --> CoderB["coder B (worktree WI-2) — implement + mise run ci + local commit"]
+    B1Esc -- "Yes (Revisit trigger hit)" --> StopEsc["STOP: Escalate to Human -> reopen Design Doc Key decisions (Track A1)"]
+    B1Esc -- "No" --> B1Rev["MANDATORY GATE: reviewer (read-only) — openspec validate --strict + Done when <-> Scenario coverage + WI split safety"]
+    B1Rev -- "FAIL" --> B1Plan
+    B1Rev -- "PASS (auto-proceed)" --> B1Commit["Commit openspec/changes/<N>-<slug>/ on base branch -> close planner"]
 
-    CoderA --> RevA["MANDATORY GATE: reviewer (read-only) — Review WI-1 commit"]
-    CoderB --> RevB["MANDATORY GATE: reviewer (read-only) — Review WI-2 commit"]
+    B1Commit --> SplitWT["Stage B2: Create per-WI worktrees branched from base-branch spec commit"]
+    SplitWT --> CoderA["coder A (worktree WI-1) — implement + task 検証 + mise run ci + local commit (do not edit tasks.md)"]
+    SplitWT --> CoderB["coder B (worktree WI-2) — implement + task 検証 + mise run ci + local commit (do not edit tasks.md)"]
+
+    CoderA --> RevA["MANDATORY GATE: reviewer (read-only) — Review WI-1 commit vs specs/ & tasks.md"]
+    CoderB --> RevB["MANDATORY GATE: reviewer (read-only) — Review WI-2 commit vs specs/ & tasks.md"]
 
     RevA -- "FAIL / accepted nit" --> CoderA
     RevB -- "FAIL / accepted nit" --> CoderB
 
-    RevA -- "PASS (record deferred nits/decisions)" --> Integrate["Stage 3: Integrate WI commits into base-branch worktree (ff / cherry-pick / merge)"]
+    RevA -- "PASS (record deferred nits/decisions)" --> Integrate["Stage B2-Integrate: Integrate WI commits into base-branch worktree (ff / cherry-pick / merge)"]
     RevB -- "PASS (record deferred nits/decisions)" --> Integrate
 
     Integrate --> HasWI3{"Integration WI needed?"}
-    HasWI3 -- "Yes" --> CoderInt["coder (base-branch worktree) — wire integration + E2E tests + local commit"]
-    CoderInt --> FinalRev["MANDATORY GATE: reviewer (read-only) — Review integration commit + main..HEAD"]
-    FinalRev -- "FAIL / accepted nit" --> CoderInt
-    HasWI3 -- "No" --> FinalRev
+    HasWI3 -- "Yes" --> CoderInt["coder (base-branch worktree) — wire integration + E2E tests + local commit"] --> ArchiveStep
+    HasWI3 -- "No" --> ArchiveStep
 
-    FinalRev -- "PASS" --> Coord["Stage 4: coordinator (claude-sonnet-5-5, dedicated tab) — git push, PR (Closes #N), watch CI & bots"]
+    ArchiveStep["coder (base-branch worktree) — Mark tasks.md [x], verify every Done when item & mise run ci, run openspec archive <name> -y as separate commit"]
+    ArchiveStep --> FinalRev["MANDATORY GATE: reviewer (read-only) — Review main..HEAD (code + Done when evidence + archive commit + openspec/specs/ diff)"]
+    FinalRev -- "FAIL / accepted nit" --> ArchiveStep
+
+    FinalRev -- "PASS" --> Coord["Stage B3: coordinator (claude-sonnet-5-5, dedicated tab, /pr-create) — Verify preconditions, git push, gh pr create (Closes #N, Change, Verification, Archive), watch CI & bots"]
     Coord --> BotCheck{"Bot review findings?"}
 
     BotCheck -- "False positive / known decision" --> ReplyResolve["coordinator: reply with evidence & resolve"]
-    BotCheck -- "Simple bug" --> FixCoder["coder: fix + mise run ci + local commit"]
+    BotCheck -- "Simple bug" --> FixCoder["coder: fix (+ update openspec/specs/ if spec changed) + mise run ci + local commit"]
     BotCheck -- "Tech trade-off / spec boundary" --> EscalateTL["tech-lead (+ per-question researcher /ask)"]
-    EscalatedDecision["Decision"] --> FixCoder
-    EscalateTL --> EscalatedDecision
+    EscalateTL --> EscalatedDecision["Decision (or Escalation to Design Doc)"] --> FixCoder
     FixCoder --> ReRev["MANDATORY GATE: reviewer (read-only) — Re-review fix commit (PASS)"]
     ReRev -- "FAIL" --> FixCoder
     ReRev -- "PASS" --> CoordPush["coordinator: git push & re-watch CI/bots"]
@@ -126,33 +142,41 @@ flowchart TD
 
     BotCheck -- "All CI/bots green & threads resolved" --> MergeAuth{"Merge authorized?"}
     MergeAuth -- "Escalate to worktree-lead / Human" --> MergeAuth
-    MergeAuth -- "Yes" --> Merge["coordinator: gh pr merge (Closes #N)"]
-    Merge --> Cleanup["Stage 5: worktree-lead (root repo) — Record follow-up notes/nits on downstream Issues, pdk close agents, wt remove -D (when authorized), git pull --ff-only"]
+    MergeAuth -- "Yes" --> Merge["coordinator: gh pr merge (Closes #N + updates specs)"]
+    Merge --> Cleanup["Stage B3-Cleanup: worktree-lead (root repo) — Record Workflow follow-up / deferred nits on downstream Issues, pdk close agents, wt remove -D (when authorized), git pull --ff-only"]
 ```
+
+### Track B Key Rules
+- **No `Done when`, no Proposal**: OpenSpec only checks artifact file presence, not Issue content. Before creating `proposal.md`, verify Issue `#N` has an observable `Done when` checklist; stop if missing.
+- **Auto-proceed after Track B1 PASS**: Once `proposal.md`, `specs/`, optional `design.md`, and `tasks.md` pass `reviewer` (and have no open `Escalation`), commit them to the base branch and proceed directly to Stage B2 without waiting for extra human approval.
+- **Branch WI worktrees from the committed spec**: Create per-WI worktrees *after* committing `openspec/changes/<N>-<slug>/` on the base branch so every parallel `coder` sees the exact same specs and tasks.
+- **Avoid `tasks.md` merge conflicts**: Parallel `coder` worktrees only commit code and tests. Checkbox updates (`[x]`) in `tasks.md` are applied once during Stage B2 integration on the base branch.
+- **Archive before final review (Guardrail-strict)**: Run `openspec archive "<name>" -y` and commit it separately (`chore(openspec): archive <name>`) during Stage B2 integration so it passes through the mandatory final `reviewer` gate before `coordinator` pushes or opens the PR.
 
 ## PR & Bot Review Triage Sequence
 
 ```mermaid
 sequenceDiagram
-    participant Coord as coordinator (Sonnet)
+    participant Coord as coordinator (Sonnet, /pr-create)
     participant GH as GitHub PR / CI / Bots
     participant TL as tech-lead + researcher (/ask)
     participant Coder as coder (Devin)
     participant Rev as reviewer (Opus, read-only)
     participant Lead as worktree-lead (root repo)
 
-    Coord->>GH: git push & gh pr create (Closes #N)
+    Coord->>Coord: Verify preconditions (all_done, no open Escalation, archive commit present)
+    Coord->>GH: git push & gh pr create (Closes #N, Change, Verification, Archive)
     Coord->>GH: Watch CI, Devin Review, Kilo Code Review
     GH-->>Coord: Review threads posted
-    Coord->>Coord: Verify each claim against codebase & Design Doc
+    Coord->>Coord: Verify each claim against codebase, openspec/specs/, & Design Doc
 
     alt False positive or Design Doc Non-Goal
-        Coord->>GH: Reply with file:line / Design Doc citation & resolve
+        Coord->>GH: Reply with file:line / spec / Design Doc citation & resolve
     else Technical trade-off or spec boundary
         Coord->>TL: Escalate finding (1 question per researcher /ask)
         TL-->>Coord: Technical decision
-        opt Code change required
-            Coord->>Coder: Delegate fix (local commit only)
+        opt Code or spec change required
+            Coord->>Coder: Delegate fix (+ openspec/specs/ update if needed, local commit only)
             Coder-->>Coord: Commit SHA + mise run ci PASS
             Coord->>Rev: Mandatory re-review of fix commit
             Rev-->>Coord: PASS
@@ -168,28 +192,33 @@ sequenceDiagram
 
     Coord->>Lead: All checks green & threads resolved (request merge approval if not pre-authorized)
     Lead-->>Coord: Merge authorized
-    Coord->>GH: gh pr merge (Closes #N)
+    Coord->>GH: gh pr merge (Closes #N + specs archived)
     Coord-->>Lead: Merged SHA + Issue closed
-    Lead->>Lead: Record deferred nits/decisions on downstream Issues, pdk close agents, git pull --ff-only
+    Lead->>Lead: Record Workflow follow-up / deferred nits on downstream Issues, pdk close agents, git pull --ff-only
 ```
 
 ## Non-Negotiable Guardrails
 
 | Rule | Rationale |
 | :--- | :--- |
-| **No unreviewed commit leaves a worktree** | Every Design Doc, WI commit, and fix/nit commit must receive a `reviewer` PASS before integration into the base branch or `git push` by `coordinator`. |
+| **1 Issue = 1 OpenSpec Change (`<N>-<slug>`)** | Keeps traceability 1:1 from Issue to Change to PR. If an Issue does not fit one Change, return to Design Doc `Stages` and split the Stage rather than creating multiple changes for one Issue. |
+| **No `Done when`, no Proposal** | `Done when` is the root of `specs/` Scenarios, `tasks.md` verification, and the PR `Verification` table. Stop before writing `proposal.md` if the Issue lacks observable `Done when` items. |
+| **Commit OpenSpec artifacts before branching WI worktrees** | Ensures every parallel `coder` worktree starts from the reviewed, locked `openspec/changes/<N>-<slug>/` snapshot and prevents spec drift across worktrees. |
+| **Halt on unresolved `Escalation`** | If `design.md` records a Design Doc `Revisit trigger` hit in `Escalation`, stop implementation and reopen the Design Doc's `Key decisions` (Track A1) before proceeding or opening a PR. |
+| **Archive inside the PR before final `reviewer` PASS** | Merging the PR must atomically update `openspec/specs/`, close the Issue, and prove every `Done when` item. Committing `chore(openspec): archive <name>` before final review keeps `coordinator` strictly free of source/spec edits. |
+| **No unreviewed commit leaves a worktree** | Every Design Doc, OpenSpec Change, WI commit, archive commit, and fix/nit commit must receive a `reviewer` PASS before integration into the base branch or `git push` by `coordinator`. |
 | **1 question = 1 `researcher` session (`/ask`)** | Prevents context bleed and runaway deep-dives; keeps factual verification focused and verifiable (`CONFIRMED / WRONG / PARTIAL`). |
-| **Manage role lifecycles intentionally** | Close ephemeral `researcher` sessions immediately, but keep `tech-lead` alive through Issue finalization or PR escalations and keep `coordinator` alive from push through merge to avoid cold-start overhead and context loss. |
-| **Preserve deferred nits & mid-phase decisions** | Before closing `reviewer` or `tech-lead`, persist any deferred non-blocking nits and micro-decisions affecting downstream Phases (e.g., pulling a change forward to avoid Phase 2 conflicts) into the PR body, downstream Issue comment, or project memory so future sessions keep full context. |
+| **Manage role lifecycles intentionally** | Close ephemeral `researcher` sessions immediately, but keep `tech-lead` alive through Track B1/PR escalations and keep `coordinator` alive from push through merge to avoid cold-start overhead and context loss. |
+| **Preserve deferred nits & mid-phase decisions** | Before closing `reviewer` or `tech-lead`, persist any `## Workflow follow-up` items, deferred non-blocking nits, and micro-decisions affecting downstream Phases into the PR body, downstream Issue comment, or project memory. |
 | **Dedicated tabs for non-coding roles** | Use `herdr tab create` for `planner`, `tech-lead`, `researcher`, `reviewer`, and `coordinator` so panes stay readable until `pdk spawn --target tab` (`v0.3.0`) is implemented. |
 | **Never auto-approve `blocked` prompts** | Surface the visible screen (`herdr agent read --source visible`) to the human and wait for explicit approval. |
 | **Explicit authorization for merge & cleanup** | `coordinator` only runs `gh pr merge` when authorized (using the merge strategy approved by the human); `worktree-lead` only runs `wt remove` when requested. |
-| **Verify bot claims before coding** | `coordinator` (Sonnet) must check bot comments against source code and Design Docs to filter false positives before delegating to `coder`. |
+| **Verify bot claims before coding** | `coordinator` (Sonnet) must check bot comments against source code, `openspec/specs/`, and Design Docs to filter false positives before delegating to `coder`. |
 
-## Retrospective Notes (`v0.2.0` -> `v0.3.0`)
+## Retrospective Notes (`v0.2.0` -> `v0.3.0` -> OpenSpec Integration)
 
 - **Parallel worktrees + mandatory per-WI review (`v0.2.0` PR #7)**: Running 3 disjoint `coder` worktrees in parallel with mandatory per-WI `reviewer` gates (and re-reviews after every fix) reached PR + full bot triage in ~19 minutes (down from ~93 min in Phase 1 and ~52 min in Phase 2).
 - **Model selection matters**: Upgrading `coordinator` from Haiku to Sonnet (`claude-sonnet-5-5`) eliminated false-positive misrouting on bot reviews, while scoping `researcher` to `swe-2-1-high` + `/ask` keeps factual verification sharp.
-- **`Design Doc -> Issue` pays off, and enables an Impl Fast-path (`v0.3.0` PR #9, Issues #10–#12, PR #13)**: Running `/design-doc-coach` (`planner`) -> `reviewer` -> `coordinator` PR #9, then fresh `/issue-create` (`planner`) + parallel `researcher` (`/ask`) + `tech-lead` contract locking caught real `herdr` CLI constraints (`herdr tab create` rejects `--json`, exact `.result.tab.label` path) before any code was written. In Phase 1 (PR #13, ~23 min end-to-end), re-running Stage 1a (`planner`) and Stage 1b (`tech-lead`) on an already contract-locked Issue added ~3m47s of overhead—motivating the explicit **Fast-path** in Track B and **phase-scoped lifecycle** for `tech-lead`.
+- **`Design Doc -> Issue` contract locking lessons (`v0.3.0` PR #9, Issues #10–#12, PR #13)**: Earlier dogfooding locked contracts inside Issues (Track A2) to enable an Impl Fast-path. Moving contract locking and implementation impact into a 1:1 **OpenSpec Change** (`openspec/changes/<N>-<slug>/`) keeps Issues concise and intent-only while giving `coder` and `reviewer` structured, machine-validated `specs/` Scenarios, `design.md` Escalation paths, and `tasks.md` verification gates.
 - **Context preservation across closed agents**: Observing PR #13 showed that non-blocking `reviewer` nits and mid-phase `tech-lead` micro-decisions vanish when child panes are closed unless explicitly recorded on the PR / downstream Issues, motivating both the **Context & Nit Preservation** guardrail here and **Project-Scoped Decision & Nit Memory** in [docs/ROADMAP.md](../ROADMAP.md).
 - **Role / Workflow decoupling**: Keeping workflow orchestration in standalone documents like this file—rather than hardcoding steps into Role TOMLs—keeps roles reusable across projects and motivates `pdk workflow` in [docs/ROADMAP.md](../ROADMAP.md).
