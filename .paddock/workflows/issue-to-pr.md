@@ -63,7 +63,7 @@ End-to-end `Issue -> OpenSpec Change -> parallel implementation -> PR` workflow 
 ## for: reviewer
 
 - Gate-scoped lifecycle: close after PASS; strictly read-only — no git/PR mutations.
-- Review OpenSpec artifacts (`openspec validate --strict`, Done-when ↔ Scenario coverage, Escalations, WI file-boundary safety), each WI diff, fix commits, and the final integrated + archive commits; bind every verdict to the commit SHA reviewed.
+- Review OpenSpec artifacts before they are committed (`openspec validate --strict`, Done-when ↔ Scenario coverage, Escalations, WI file-boundary safety), each WI diff, fix commits, and the final integrated + archive commits; bind the pre-commit artifact verdict to the base-branch HEAD SHA plus the reviewed uncommitted `openspec/changes/<N>-<slug>/` diff, and every other verdict to the commit SHA reviewed.
 - Emit PASS / FAIL with findings; FAIL verdicts and accepted nits loop back to the responsible role and are re-reviewed after fixes.
 
 ## for: coordinator
