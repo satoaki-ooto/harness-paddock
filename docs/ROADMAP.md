@@ -1,6 +1,6 @@
 # Roadmap
 
-Informal backlog and future direction for `harness-paddock` (`pdk` / `pdkctl`). Items under **Candidates** are not yet committed to a milestone or GitHub Issue; they are captured from real-world orchestration dogfooding so both humans and agents share the same context.
+Informal backlog and future direction for `harness-paddock` (`pdk` / `pdkctl`). Items under **Architecture Direction**, **Active Design & Phased Foundation**, and **Independent Candidates** are captured from real-world orchestration dogfooding so both humans and agents share the same context.
 
 ## Completed
 
@@ -16,55 +16,66 @@ Informal backlog and future direction for `harness-paddock` (`pdk` / `pdkctl`). 
   - Phase 2: Issue #11 (Merged in PR #15)
   - Phase 3: Issue #12 (Merged in PR #16)
 
-## Candidates (Not Yet Scheduled)
+## Architecture Direction: Heterogeneous Fleet & Swarm Foundation
 
-### 2. Multi-Hop Agent Naming Conventions & Parent-Child Tracking
+`harness-paddock` orchestrates **heterogeneous external CLI agents** (`claude`, `agy`, `devin`, `droid`, `pi`, `pig`, `octet`) where the LLM stays in the driver's seat for judgment, planning, and exception handling, while `paddock` provides minimal deterministic guardrails outside the agent runtimes.
+
+Rather than building a monolithic workflow execution engine inside `paddock`, upcoming orchestration capabilities are organized into **four external foundation layers** plus **two upper layers** (keeping reusable Role TOMLs workflow-agnostic):
+
+```text
+Upper:   Workflow Definitions (Role-in-Workflow binding, mode: fleet/swarm, gate declarations)
+         Launch Layouts (Declarative tab/pane topology, decoupled from workflow semantics)
+         --------------------------------------------------------------------------------
+Pillar 4 Capability Contract & External Guardrail Evaluator (thin CLI hooks -> pdk guard + git/OS enforcement)
+Pillar 3 Shared Event Ledger & Join Gates (verdict + commit SHA + project decision/nit memory)
+Pillar 2 Report & Communication Protocol (structured agent reporting, pull-based inbox, exception monitoring)
+Pillar 1 Run / Work Item / Attempt Identity & Lineage (common correlation key, optional external ticket ref, parent_run)
+         --------------------------------------------------------------------------------
+Base:    pdk spawn / worktree (wt) / Role TOML / placement primitives (existing)
+```
+
+- **Fleet (convergence / delivery)** and **Swarm (divergence / exploration)** are treated as phase/mode differences on the same foundation—with Swarm modeled as a bounded nested sub-run (`parent_run`) inside a Fleet rather than mixed without boundaries.
+- **Ticket management stays external**: `paddock` stores only an optional opaque external reference (`ref`, e.g., `gh:owner/repo#12`) and never mirrors or mutates external issue trackers.
+- **Threat model**: Guardrails prevent accidental drift and skipped checks, not adversarial bypass.
+
+## Active Design & Phased Foundation
+
+### Phase 1: Workflow Definitions, Role Binding & Run Identity (Draft Design Doc)
+- **Design Doc**: [docs/design/2026-12-12-workflow-definitions-and-run-identity.md](design/2026-12-12-workflow-definitions-and-run-identity.md)
+- **Covers**:
+  - **Upper (Workflow Definitions)** *(formerly Candidate #6)*: Layered workflow definitions (`.paddock/workflows/` -> `~/.config/paddock/workflows/`), `pdk workflow list|get|validate`, role-to-slot binding, and `pdk spawn --workflow <name> [--slot <slot>]` prompt composition without coupling workflow steps into Role TOMLs.
+  - **Pillar 1 (Run / WI / Attempt Identity & Lineage)** *(run-level lineage via `parent_run`; pane-level parent tracking stays in Independent Candidates)*: First-class `run_id`, `wi_id`, `attempt_id`, optional `parent_run`, optional opaque external `ref`, and `mode` (`fleet` / `swarm`) recorded in `state.json`, resolved by child agents/hooks via `$HERDR_PANE_ID` (`pdk context`), and filterable via `pdk list`.
+
+### Phase 2: Shared Ledger, Join Gates & External Guardrail Evaluator (Planned)
+- **Pillar 3 — Shared Event Ledger, Review Gates & Project Memory** *(unifies former Candidates #5 and #8)*:
+  - Append-only event ledger (one file per event with atomic rename, avoiding concurrent read-modify-write contention on `state.json` during parallel spawns) keyed by `run_id` / `wi_id` / `attempt_id`.
+  - Separates **facts** (provenance-tagged `reviewer` PASS/FAIL verdicts bound to git commit SHA, mode of origin run) from **derived memory** (deferred nits, tech-lead micro-decisions, cross-phase handoff notes). Join gates evaluate strictly on facts.
+- **Pillar 4 — Capability Contract & External Guardrail Evaluator** *(evolves former Candidate #3)*:
+  - Per-kind capability table (auto-prompt support, hook support, read-only enforceability, sandbox compatibility) checked against role/slot requirements at `pdk spawn`.
+  - Thin CLI-specific hook adapters that forward normalized actions to a single deterministic evaluator in `paddock` (`pdk guard`), paired with resource-side enforcement (`git hooks`, worktree isolation, OS sandboxing such as `nono`).
+
+### Phase 3: Report Protocol, Monitoring & Swarm Sub-Runs (Planned)
+- **Pillar 2 — Report Protocol & Exception Monitoring** *(evolves former Candidate #4 `paddock-check`)*:
+  - Harness-agnostic structured reporting (`pdk report done|failed|blocked --ref <sha> --summary ...`) and pull-based inbox (`pdk inbox`), separating liveness (`herdr` status) from task outcome.
+  - Lightweight monitoring (`paddock-check`) built on Run ID + Report events to surface only exceptions (`blocked`, unreported `idle`, `Escalation`) instead of scraping scrollback.
+  - Enables bounded Swarm sub-runs (`1 question = N agents`, `parent_run`, budget/time stop) after real-world manual dogfooding.
+
+## Independent Candidates (Not Yet Scheduled)
+
+### Multi-Hop Agent Naming Conventions (Remaining Scope from Former #2)
 - **Problem**: Passing `--name <custom>` (e.g., `rs-q4`) currently bypasses `MakeAgentName(role, paneID)`, dropping both the role identifier and pane suffix and reducing searchability/uniqueness across workspaces.
 - **Ideas**:
   - Support an optional short `name_prefix` in Role TOML (e.g., `researcher` -> `rs`, `tech-lead` -> `tl`).
   - Add `--tag` / `--slug` to `pdk spawn` to synthesize `<prefix>-<tag>-<pane>` (e.g., `rs-q4-w1tp7`) within the 32-character limit.
-  - Record `parent_pane` / `parent_agent` in `state.json` to enable tree views (`pdk list --tree`) and parent-scoped cleanup.
+  - Record `parent_pane` / `parent_agent` in `state.json` and pair with Pillar 1 `run_id` for tree views (`pdk list --tree`) and parent-scoped cleanup.
 
-### 3. Permission / Bypass Modes with Process-Level Sandboxing
-- **Problem**: Running child agents such as `devin` under `ask` mode causes frequent approval pauses, while switching to bypass/auto modes safely requires clear execution boundaries.
+### Declarative Agent Launch Layout & Pre-Allocated Topology (Former #7)
+- **Problem**: Even with `pdk spawn` placement primitives (Completed), repeatedly orchestrating structured multi-agent layouts (e.g., `planner` + `tech-lead` side-by-side in one tab, `coder` + `reviewer` per worktree tab) manually via imperative commands puts layout responsibility on the caller. Embedding placement defaults inside Role TOMLs would couple layout to reusable roles and conflict across team topologies.
 - **Ideas**:
-  - Pair Role-scoped `extra_args` (e.g., `devin` permission/bypass flags, `agy --mode`, `claude --permission-mode`) with process/worktree-level sandboxing (e.g., `nono`).
-  - Document recommended safe combinations per role class (read-only roles like `researcher` / `reviewer` vs write-enabled `coder` in isolated worktrees).
+  - Support declarative launch-layout definitions (distinct from workflow definitions) that define the agent set, tab/pane topology, and optional pre-allocated panes for `paddock` to launch and track consistently.
+  - Combine with mechanical naming conventions so both humans and agents can locate and recognize panes/tabs predictably, while keeping `pdk spawn` CLI primitives available for ad-hoc scaling.
 
-### 4. Periodic Monitoring Skill (`paddock-check`)
-- **Problem**: During multi-agent orchestration across worktrees and PRs, checking for `blocked` approval dialogs, finished (`idle`/`done`) agents, stalled workers, and PR CI/bot-review updates currently requires ad-hoc shell commands (`pdk list`, `herdr agent read --source visible`, `git status`, `gh pr view`).
-- **Ideas**:
-  - Add a dedicated `paddock-check` skill (callable on demand or via `/schedule`) that produces a concise status snapshot across target workspaces and PRs:
-    - Live agent states (`blocked` screen preview without auto-approving, `idle`/`done` ready for collection, long-running `working` stall detection).
-    - Target worktree `git status` / recent commits.
-    - PR `statusCheckRollup` and unresolved `reviewThreads`.
-  - Pair with the separated role model (`worktree-lead` in root repo, parallel `coder` worktrees with local commits, pure read-only `reviewer`/`tech-lead`/`researcher`, lightweight `coordinator` for push/PR/bot-watch/merge).
-
-### 5. Per-Work-Item Review Gate Enforcement (Orchestrator Guardrail)
-- **Problem**: In parallel `coder` worktree flows, relying on the Commander's memory to run `reviewer` on every Work Item before integrating into a base branch makes it easy to accidentally skip per-WI reviews and lose small, localized fix loops.
-- **Ideas**:
-  - Track per-Work-Item lifecycle state (e.g., `implemented` -> `reviewed:pass` -> `integrated`) in paddock's orchestration layer or state metadata.
-  - Enforce a gate requiring a `reviewer` PASS verdict for each Work Item before integrating/merging its commits into the base branch.
-
-### 6. Layered Workflow Definitions & Prompt Injection (`pdk workflow`)
-- **Problem**: `paddock` intentionally keeps Roles (`planner`, `coder`, `reviewer`, `coordinator`, etc.) decoupled from any single workflow so roles stay reusable. Today, passing orchestration workflows like [docs/workflow/team-development.md](workflow/team-development.md) into spawned agents requires manually repeating instructions in `--task`, which risks drift or missed guardrails across sessions.
-- **Ideas**:
-  - Support layered workflow definitions (project `.paddock/workflows/*.md` -> global `~/.config/paddock/workflows/*.md`), mirroring the role lookup model.
-  - Add `pdk workflow list` / `pdk workflow get <name>` for inspection and `pdk spawn --workflow <name>` to compose workflow context alongside role instructions and `--task` cleanly, without coupling workflow steps into Role TOML files.
-
-### 7. Declarative Agent Launch Layout & Pre-Allocated Topology
-- **Problem**: Even with `pdk spawn` placement primitives (#1, now Completed), repeatedly orchestrating structured multi-agent layouts (e.g., `planner` + `tech-lead` side-by-side in one tab, `coder` + `reviewer` per worktree tab) manually via imperative commands puts layout responsibility on the caller. Embedding placement defaults inside Role TOMLs would couple layout to reusable roles and conflict across team topologies.
-- **Ideas**:
-  - Support declarative launch-layout definitions (TOML/YAML, distinct from prompt-level process workflows in #6) that define the agent set, tab/pane topology, and optional pre-allocated panes for `paddock` to launch and track consistently.
-  - Combine with mechanical naming conventions (#2) so both humans and agents can locate and recognize panes/tabs predictably, while keeping `pdk spawn` CLI primitives available for ad-hoc scaling.
-
-### 8. Project-Scoped Decision & Nit Memory
-- **Problem**: During multi-agent orchestration, non-blocking `reviewer` nits and mid-phase `tech-lead` micro-decisions (e.g., pulling a small change into Phase 1 to eliminate a Phase 2 merge conflict) live only inside ephemeral child-agent scrollback. Once panes are closed, downstream `coder`s and PR reviewers lose that context.
-- **Ideas**:
-  - Maintain a lightweight, project- or milestone-scoped memory layer (separate from live pane state in `state.json`) for recording deferred nits, micro-decisions, and cross-phase handoff notes.
-  - Surface relevant project memory automatically to newly spawned `coder`, `reviewer`, and `coordinator` sessions.
-
-### 9. Command Code (`commandcode`) Agent Support
+### Command Code (`commandcode`) Agent Support (Former #9)
 - **Problem**: `paddock` currently supports `claude`, `agy`, `devin`, `droid`, `pi`, `pig`, and `octet`, but does not include Command Code (`commandcode` / `cmd`), preventing teams from assigning Command Code to roles or spawning it via `pdk spawn`.
 - **Ideas**:
   - Register `commandcode` in `agentProfiles` (`internal/paddock/agents.go`) with `Binary: "commandcode"`, `ModelFlag: "--model"`, and `EffortFlag: "--effort"`.
