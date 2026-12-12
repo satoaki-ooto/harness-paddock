@@ -441,6 +441,19 @@ func TestSplitWorkflowBodyHeadings(t *testing.T) {
 			wantShared: "intro\n\n```\n## for: reviewer\nnever a section\n",
 		},
 		{
+			name:       "backtick fence info containing backtick is not a fence",
+			body:       "intro\n\n```js```\n## for: reviewer\nreal section\n",
+			wantShared: "intro\n\n```js```",
+			wantSection: []workflowSection{
+				{slot: "reviewer", body: "## for: reviewer\nreal section\n"},
+			},
+		},
+		{
+			name:       "tilde fence info may contain backticks",
+			body:       "intro\n\n~~~`js`~~~\n## for: reviewer\ninside fence\n~~~\nafter\n",
+			wantShared: "intro\n\n~~~`js`~~~\n## for: reviewer\ninside fence\n~~~\nafter\n",
+		},
+		{
 			name:       "tilde fence with longer close",
 			body:       "~~~info\n## for: x\n~~~~\nafter\n## for: y\nY\n",
 			wantShared: "~~~info\n## for: x\n~~~~\nafter",

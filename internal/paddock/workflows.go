@@ -442,6 +442,12 @@ func fencePrefix(line string) string {
 	if n < 3 {
 		return ""
 	}
+	// CommonMark: a backtick fence's info string may not contain backticks,
+	// so lines like ```js``` are plain text, not fence openers. Tilde fence
+	// info strings have no such restriction.
+	if rest[0] == '`' && strings.Contains(rest[n:], "`") {
+		return ""
+	}
 	return rest[:n]
 }
 
