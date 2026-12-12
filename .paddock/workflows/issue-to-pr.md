@@ -12,7 +12,7 @@ slot_coordinator = "coordinator"
 
 # issue-to-pr — Commander Overview
 
-End-to-end `Issue -> OpenSpec Change -> parallel implementation -> PR` workflow (Track B of `docs/workflow/team-development.md`). Traceability is 1:1: **1 Issue = 1 OpenSpec Change = 1 PR**. Spawn roles with `pdk spawn --workflow issue-to-pr --slot <slot>`; each agent receives this overview plus only its own `## for: <slot>` section.
+End-to-end `Issue -> OpenSpec Change -> parallel implementation -> PR` workflow (Track B of `docs/workflow/team-development.md`). Traceability is 1:1: **1 Issue = 1 OpenSpec Change = 1 PR**. Spawn roles with `pdk spawn --workflow issue-to-pr --slot <slot>`; each agent receives this overview plus only its own `## for: <slot>` section. A spawn without `--run` auto-generates a new `run_id`, so the Commander captures the `run_id` reported by the first spawn for Issue #N and passes `--run <run_id>` on every later spawn for that Issue, keeping all of its roles visible under one `pdk list --run <run_id>`.
 
 ## Stages
 
@@ -70,6 +70,6 @@ End-to-end `Issue -> OpenSpec Change -> parallel implementation -> PR` workflow 
 
 - PR-scoped lifecycle: keep alive from push through merge; delivery via `/pr-create` only — verify preconditions (`all_done`, no open Escalation, archive commit present), `git push`, `gh pr create` (`Closes #N`, `Change`, `Verification`, `Archive`).
 - Watch CI and all AI bot reviews (e.g., Devin Review, Kilo Code Review); verify every bot claim against source code, `openspec/specs/`, and the Design Doc before acting — reply with evidence and resolve false positives.
-- Triage: simple bug → coder fix + `mise run ci` + local commit; tech/spec question → tech-lead decision; spec change → update `openspec/specs/` inside the fix commit.
+- Triage: simple bug → coder fix in a dedicated worktree branched from the current PR-branch HEAD + `mise run ci` + local commit; after reviewer PASS, the Commander fast-forwards the PR branch to that exact reviewed SHA (`git merge --ff-only <sha>`) before the coordinator pushes — if fast-forward is impossible, the coder rebases onto the PR-branch HEAD and the new SHA is re-reviewed; tech/spec question → tech-lead decision; spec change → update `openspec/specs/` inside the fix commit.
 - Every fix commit gets a mandatory reviewer re-review PASS before the next push.
 - Never merge until ALL CI checks AND all AI bot reviews have settled and 0 unresolved review threads remain; merge only with explicit human authorization.
