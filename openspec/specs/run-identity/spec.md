@@ -7,7 +7,7 @@ TBD - created by archiving change 23-run-identity-persistence. Update Purpose af
 ## Requirements
 
 ### Requirement: Run, Work Item, Attempt, and lineage validation
-The system SHALL validate `--run`, `--wi`, `--ref`, `--parent-run`, and `--mode` offline on `pdk spawn` and SHALL generate a collision-safe `attempt_id` (`att-<unix-hex>-<rand-hex>`) whenever a run is active.
+The system SHALL validate `--run`, `--wi`, `--ref`, `--parent-run`, and `--mode` offline on `pdk spawn` and SHALL generate a collision-safe `attempt_id` (`att-<unix-hex>-<rand-hex>`) whenever a run is active (`--run` OR `--workflow`).
 
 #### Scenario: Valid identity flags succeed in offline dry-run with non-persisted preview
 - **WHEN** `pdk spawn --role <role> --run run-1 --wi wi-1 --ref "gh:org/repo#12" --parent-run run-0 --mode fleet --dry-run --json` is executed without `HERDR_ENV=1`
@@ -18,23 +18,27 @@ The system SHALL validate `--run`, `--wi`, `--ref`, `--parent-run`, and `--mode`
 - **THEN** `pdk spawn` fails fast offline with a non-zero exit code and no side effects
 
 #### Scenario: Invalid mode or orphan identity flags fail fast
-- **WHEN** `--mode` is neither `fleet` nor `swarm`, or any of `--wi`, `--ref`, `--parent-run`, or `--mode` is passed without an active `--run`
+- **WHEN** `--mode` is neither `fleet` nor `swarm`, or any of `--wi`, `--ref`, `--parent-run`, or `--mode` is passed without an active run (`--run` or `--workflow`)
 - **THEN** `pdk spawn` fails fast offline with a non-zero exit code and no side effects
 
 ### Requirement: Backward-compatible state persistence with terminal_id anchor
-The system SHALL persist identity and lineage metadata (`run_id`, `wi_id`, `attempt_id`, `parent_run`, `ref`, `mode`, `terminal_id`, and reserved optional `workflow`/`slot` fields) in `state.json` while remaining backward-compatible with existing `{role, purpose}` files, preserving identity fields across `pdk role set`, and replacing the full entry on `pdk spawn`.
+The system SHALL persist identity and lineage metadata (`run_id`, `wi_id`, `attempt_id`, `parent_run`, `ref`, `mode`, `terminal_id`, `workflow`, and `slot`) in `state.json` while remaining backward-compatible with existing `{role, purpose}` files, preserving identity fields across `pdk role set`, and replacing the full entry on `pdk spawn`.
 
 #### Scenario: Legacy state file loads, reserved workflow/slot fields round-trip, and role set preserves identity
 - **WHEN** an existing `state.json` containing only `{role, purpose}` is loaded, a state file with `workflow` and `slot` fields is loaded and saved, or `pdk role set` is run on a pane that already has recorded `run_id` and `attempt_id`
-- **THEN** loading succeeds without error, reserved `workflow` and `slot` fields are preserved across save/load, and `pdk role set` updates `role` and `purpose` without erasing existing identity/lineage fields
+- **THEN** loading succeeds without error, `workflow` and `slot` fields are preserved across save/load, and `pdk role set` updates `role` and `purpose` without erasing existing identity/lineage fields
 
 #### Scenario: Spawn replaces pane state entry completely
-- **WHEN** `pdk spawn` runs without `--run` on a pane ID that previously held a `run_id` in `state.json`
-- **THEN** `pdk spawn` replaces the pane's `RoleMeta` entry completely so stale identity fields (`run_id`, `wi_id`, `attempt_id`, `parent_run`, `ref`, `mode`, `terminal_id`) are cleared
+- **WHEN** `pdk spawn` runs without `--run` and without `--workflow` on a pane ID that previously held a `run_id` or `workflow` in `state.json`
+- **THEN** `pdk spawn` replaces the pane's `RoleMeta` entry completely so stale identity/workflow fields (`run_id`, `wi_id`, `attempt_id`, `parent_run`, `ref`, `mode`, `terminal_id`, `workflow`, `slot`) are cleared
 
 #### Scenario: Live spawn with --run captures terminal_id before launching agent and fails closed on lookup error
 - **WHEN** a live `pdk spawn --run <id> ...` runs under `HERDR_ENV=1`
 - **THEN** `paddock` captures the target pane's `terminal_id` from `herdr api snapshot` before launching the agent, persists it alongside identity fields in `state.json`, and emits the active identity fields in `SpawnResult` (JSON and text); if snapshot lookup fails or the pane has no `terminal_id`, `pdk spawn` fails closed before launching the agent
+
+#### Scenario: Live spawn with --workflow captures terminal_id before launching agent and fails closed on lookup error
+- **WHEN** a live `pdk spawn --workflow <name> ...` (without `--run`) runs under `HERDR_ENV=1`
+- **THEN** `paddock` auto-generates `run_id` and `attempt_id`, captures the target pane's `terminal_id` from `herdr api snapshot` before launching the agent, persists them alongside `workflow`/`slot` in `state.json`, and emits the active fields in `SpawnResult`; if snapshot lookup fails or the pane has no `terminal_id`, `pdk spawn` fails closed before launching the agent
 
 ### Requirement: Live terminal_id-verified run filtering on pdk list
 The system SHALL support `pdk list --run <id>` (including combined with `--agents-only` and `--json`) and SHALL exclude stale or reused-pane entries whose recorded `terminal_id` does not match the live snapshot.
