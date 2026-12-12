@@ -136,3 +136,53 @@ func TestGenerateAttemptIDFormat(t *testing.T) {
 		seen[id] = true
 	}
 }
+
+func TestValidateIdentityExplicitEmptyFlags(t *testing.T) {
+	tests := []struct {
+		name string
+		req  SpawnRequest
+		want string
+	}{
+		{"run set but empty", SpawnRequest{RunSet: true}, "--run"},
+		{"wi set but empty", SpawnRequest{WISet: true}, "--wi"},
+		{"parent-run set but empty", SpawnRequest{ParentRunSet: true}, "--parent-run"},
+		{"ref set but empty", SpawnRequest{RefSet: true}, "--ref"},
+		{"mode set but empty", SpawnRequest{ModeSet: true}, "--mode"},
+		{"empty run hides valid wi", SpawnRequest{RunSet: true, WISet: true, WorkItemID: "wi-1"}, "--run"},
+		{"empty ref under valid run", SpawnRequest{RunSet: true, RunID: "run-1", RefSet: true}, "--ref"},
+		{"empty mode under valid run", SpawnRequest{RunSet: true, RunID: "run-1", ModeSet: true}, "--mode"},
+		{"empty wi under valid run", SpawnRequest{RunSet: true, RunID: "run-1", WISet: true}, "--wi"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			id, err := resolveIdentity(tt.req)
+			if err == nil {
+				t.Fatalf("resolveIdentity(%+v) = %+v, want error", tt.req, id)
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error %q does not mention %q", err, tt.want)
+			}
+			if id.AttemptID != "" {
+				t.Fatalf("failed validation must not generate attempt_id: %+v", id)
+			}
+		})
+	}
+}
+
+func TestValidateIdentitySetFlagsWithValues(t *testing.T) {
+	req := SpawnRequest{
+		RunSet: true, RunID: "run-1",
+		WISet: true, WorkItemID: "wi-1",
+		RefSet: true, Ref: "gh:org/repo#12",
+		ParentRunSet: true, ParentRun: "run-0",
+		ModeSet: true, Mode: "fleet",
+	}
+	id, err := resolveIdentity(req)
+	if err != nil {
+		t.Fatalf("resolveIdentity with all flags set failed: %v", err)
+	}
+	if id.RunID != "run-1" || id.WorkItemID != "wi-1" || id.AttemptID == "" ||
+		id.ParentRun != "run-0" || id.Ref != "gh:org/repo#12" || id.Mode != "fleet" {
+		t.Fatalf("unexpected identity: %+v", id)
+	}
+}

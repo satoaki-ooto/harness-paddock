@@ -45,24 +45,25 @@ func resolveIdentity(req SpawnRequest) (RunIdentity, error) {
 	}
 	for _, f := range []struct {
 		flag string
+		set  bool
 		val  string
 	}{
-		{"--run", id.RunID},
-		{"--wi", id.WorkItemID},
-		{"--parent-run", id.ParentRun},
+		{"--run", req.RunSet, id.RunID},
+		{"--wi", req.WISet, id.WorkItemID},
+		{"--parent-run", req.ParentRunSet, id.ParentRun},
 	} {
-		if f.val != "" {
+		if f.set || f.val != "" {
 			if err := ValidateIdentifier(f.val); err != nil {
 				return RunIdentity{}, fmt.Errorf("%s: %w", f.flag, err)
 			}
 		}
 	}
-	if id.Ref != "" {
+	if req.RefSet || id.Ref != "" {
 		if err := validateRef(id.Ref); err != nil {
 			return RunIdentity{}, err
 		}
 	}
-	if id.Mode != "" && id.Mode != "fleet" && id.Mode != "swarm" {
+	if (req.ModeSet || id.Mode != "") && id.Mode != "fleet" && id.Mode != "swarm" {
 		return RunIdentity{}, fmt.Errorf("--mode must be \"fleet\" or \"swarm\", got %q", id.Mode)
 	}
 	if id.RunID == "" {
@@ -79,9 +80,13 @@ func resolveIdentity(req SpawnRequest) (RunIdentity, error) {
 	return id, nil
 }
 
-// validateRef enforces the opaque external reference rules: at most 256
-// bytes and no ASCII control characters. Callers skip empty refs (flag unset).
+// validateRef enforces the opaque external reference rules: non-empty, at
+// most 256 bytes, and no ASCII control characters. Called whenever --ref was
+// explicitly provided, so an empty value fails fast.
 func validateRef(ref string) error {
+	if ref == "" {
+		return errors.New("--ref must not be empty")
+	}
 	if len(ref) > 256 {
 		return fmt.Errorf("--ref must be at most 256 bytes, got %d", len(ref))
 	}

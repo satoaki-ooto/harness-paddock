@@ -40,6 +40,14 @@ type SpawnRequest struct {
 	Ref         string
 	ParentRun   string
 	Mode        string
+	// The *Set flags record that the corresponding CLI flag was explicitly
+	// provided, so explicitly empty values (e.g. --ref "") fail fast instead
+	// of reading as unset. Only the CLI layer sets them.
+	RunSet       bool
+	WISet        bool
+	RefSet       bool
+	ParentRunSet bool
+	ModeSet      bool
 	// From HERDR_WORKSPACE_ID; not a targeting override.
 	CallerWorkspaceID string
 }

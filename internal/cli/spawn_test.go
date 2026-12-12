@@ -795,3 +795,39 @@ default_kind = "claude"
 		})
 	}
 }
+
+func TestSpawnIdentityCLIEmptyFlagValues(t *testing.T) {
+	dir := writeSpawnRoleDir(t, `name = "inspector"
+default_kind = "claude"
+`)
+	tests := []struct {
+		name       string
+		args       []string
+		wantStderr string
+	}{
+		{"empty run", []string{"--run", "", "--dry-run"}, "--run"},
+		{"empty wi", []string{"--wi", "", "--dry-run"}, "--wi"},
+		{"empty parent-run", []string{"--parent-run", "", "--dry-run"}, "--parent-run"},
+		{"empty ref", []string{"--ref", "", "--dry-run"}, "--ref"},
+		{"empty mode", []string{"--mode", "", "--dry-run"}, "--mode"},
+		{"empty run hides valid wi", []string{"--run", "", "--wi", "wi-1", "--dry-run"}, "--run"},
+		{"empty ref under valid run", []string{"--run", "run-1", "--ref", "", "--dry-run"}, "--ref"},
+		{"empty mode under valid run", []string{"--run", "run-1", "--mode", "", "--dry-run"}, "--mode"},
+		{"empty wi under valid run", []string{"--run", "run-1", "--wi", "", "--dry-run"}, "--wi"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			args := append([]string{"--role", "inspector", "--roles-dir", dir}, tt.args...)
+			code, stdout, stderr := runSpawnCapture(t, "pdk", args)
+			if code == 0 {
+				t.Fatalf("runSpawn exit code = 0, want non-zero\nstdout:\n%s", stdout)
+			}
+			if stdout != "" {
+				t.Fatalf("expected empty stdout on validation failure, got:\n%s", stdout)
+			}
+			if !strings.Contains(stderr, tt.wantStderr) {
+				t.Fatalf("stderr %q does not contain %q", stderr, tt.wantStderr)
+			}
+		})
+	}
+}

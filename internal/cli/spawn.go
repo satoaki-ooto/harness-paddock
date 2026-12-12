@@ -80,6 +80,16 @@ func parseSpawnFlags(prog string, args []string, stderr io.Writer) (spawnOptions
 			opts.req.TabLabel = &tabLabel
 		case "direction":
 			opts.req.Direction = &direction
+		case "run":
+			opts.req.RunSet = true
+		case "wi":
+			opts.req.WISet = true
+		case "ref":
+			opts.req.RefSet = true
+		case "parent-run":
+			opts.req.ParentRunSet = true
+		case "mode":
+			opts.req.ModeSet = true
 		}
 	})
 	if opts.req.Role == "" {
