@@ -24,6 +24,10 @@ type WorkflowSpec struct {
 type WorkflowSource struct {
 	Dir   string
 	Scope string
+	// Explicit marks user-specified dirs (--workflows-dir /
+	// PADDOCK_WORKFLOWS_DIR): a missing dir is an error, while discovered
+	// project/global dirs may legitimately not exist.
+	Explicit bool
 }
 
 type WorkflowIssue struct {
@@ -34,7 +38,7 @@ type WorkflowIssue struct {
 
 func DefaultWorkflowSources(cwd string) []WorkflowSource {
 	if d := os.Getenv("PADDOCK_WORKFLOWS_DIR"); d != "" {
-		return []WorkflowSource{{Dir: d, Scope: "custom"}}
+		return []WorkflowSource{{Dir: d, Scope: "custom", Explicit: true}}
 	}
 	var sources []WorkflowSource
 	if proj := findProjectWorkflowsDir(cwd); proj != "" {
@@ -50,7 +54,7 @@ func LoadWorkflowSpecsFromSources(sources []WorkflowSource) ([]WorkflowSpec, err
 	seen := make(map[string]bool)
 	var merged []WorkflowSpec
 	for _, src := range sources {
-		specs, err := loadWorkflowDir(src.Dir, src.Scope)
+		specs, err := loadWorkflowDir(src)
 		if err != nil {
 			return nil, err
 		}
@@ -116,16 +120,19 @@ func globalWorkflowsDir() string {
 	return filepath.Join(home, ".config", "paddock", "workflows")
 }
 
-func loadWorkflowDir(dir, scope string) ([]WorkflowSpec, error) {
-	if dir == "" {
+func loadWorkflowDir(src WorkflowSource) ([]WorkflowSpec, error) {
+	if src.Dir == "" {
 		return nil, nil
 	}
-	entries, err := os.ReadDir(dir)
+	entries, err := os.ReadDir(src.Dir)
 	if errors.Is(err, os.ErrNotExist) {
+		if src.Explicit {
+			return nil, fmt.Errorf("workflows dir %s does not exist", src.Dir)
+		}
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read workflows dir %s: %w", dir, err)
+		return nil, fmt.Errorf("read workflows dir %s: %w", src.Dir, err)
 	}
 	var specs []WorkflowSpec
 	seen := make(map[string]string)
@@ -133,7 +140,7 @@ func loadWorkflowDir(dir, scope string) ([]WorkflowSpec, error) {
 		if entry.IsDir() || filepath.Ext(entry.Name()) != ".md" {
 			continue
 		}
-		spec, err := loadWorkflowFile(filepath.Join(dir, entry.Name()), scope)
+		spec, err := loadWorkflowFile(filepath.Join(src.Dir, entry.Name()), src.Scope)
 		if err != nil {
 			return nil, err
 		}
@@ -142,7 +149,7 @@ func loadWorkflowDir(dir, scope string) ([]WorkflowSpec, error) {
 		// first-wins like the cross-scope merge below.
 		if spec.Name != "" {
 			if prev, dup := seen[spec.Name]; dup {
-				return nil, fmt.Errorf("duplicate workflow name %q in %s: %s and %s", spec.Name, dir, prev, spec.Path)
+				return nil, fmt.Errorf("duplicate workflow name %q in %s: %s and %s", spec.Name, src.Dir, prev, spec.Path)
 			}
 			seen[spec.Name] = spec.Path
 		}
@@ -178,7 +185,7 @@ func parseWorkflowMarkdown(src, path, scope string) (WorkflowSpec, error) {
 	if end < 0 {
 		return WorkflowSpec{}, fmt.Errorf("parse workflow file %s: unterminated +++ frontmatter", path)
 	}
-	kv, err := parseRoleTOML(strings.Join(lines[1:end], "\n"))
+	kv, err := parseWorkflowTOML(strings.Join(lines[1:end], "\n"))
 	if err != nil {
 		return WorkflowSpec{}, fmt.Errorf("parse workflow file %s: %w", path, err)
 	}
@@ -215,6 +222,69 @@ func parseWorkflowMarkdown(src, path, scope string) (WorkflowSpec, error) {
 		Body:        strings.Join(lines[end+1:], "\n"),
 		Path:        path,
 	}, nil
+}
+
+// parseWorkflowTOML mirrors parseRoleTOML but validates keys with
+// isWorkflowKey: slot identifiers allow '.' (see workflowIdentPattern),
+// which roles.go's isBareKey rejects, so dotted slot keys like
+// slot_review.api need this parallel parser. Values, arrays, comments, and
+// error shapes are shared with the role parser via parseTOMLValue.
+func parseWorkflowTOML(src string) (map[string]tomlValue, error) {
+	kv := make(map[string]tomlValue)
+	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
+	for i := 0; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		key, val, nextIdx, err := parseWorkflowTOMLEntry(lines, i)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := kv[key]; dup {
+			return nil, fmt.Errorf("line %d: duplicate key %q", val.line, key)
+		}
+		kv[key] = val
+		i = nextIdx
+	}
+	return kv, nil
+}
+
+func parseWorkflowTOMLEntry(lines []string, idx int) (string, tomlValue, int, error) {
+	key, rawVal, ok := strings.Cut(lines[idx], "=")
+	if !ok {
+		return "", tomlValue{}, idx, fmt.Errorf("line %d: expected key = value", idx+1)
+	}
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return "", tomlValue{}, idx, fmt.Errorf("line %d: empty key", idx+1)
+	}
+	if !isWorkflowKey(key) {
+		return "", tomlValue{}, idx, fmt.Errorf("line %d: invalid key %q (only [A-Za-z0-9._-] are supported)", idx+1, key)
+	}
+	val, nextIdx, err := parseTOMLValue(lines, idx, strings.TrimSpace(rawVal))
+	if err != nil {
+		return "", tomlValue{}, idx, err
+	}
+	return key, val, nextIdx, nil
+}
+
+// isWorkflowKey is isBareKey plus '.', the only extra character workflow
+// slot identifiers allow.
+func isWorkflowKey(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '_' && c != '-' && c != '.' &&
+			(c < '0' || c > '9') &&
+			(c < 'A' || c > 'Z') &&
+			(c < 'a' || c > 'z') {
+			return false
+		}
+	}
+	return true
 }
 
 func validateWorkflowFrontmatter(kv map[string]tomlValue) error {

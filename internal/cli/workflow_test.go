@@ -245,6 +245,32 @@ func TestWorkflowCLIGetSlot(t *testing.T) {
 	}
 }
 
+func TestWorkflowCLIGetSlotDottedName(t *testing.T) {
+	dir := t.TempDir()
+	writeWorkflowMD(t, dir, "dotted.md", "+++\n"+
+		"name = \"dotted\"\n"+
+		"description = \"Dotted slots\"\n"+
+		"slot_review.api = \"reviewer\"\n"+
+		"slot_coder = \"coder\"\n"+
+		"+++\n"+
+		"# Dotted\n\nShared.\n\n## for: review.api\nAPI bits.\n\n## for: coder\nCoder bits.\n")
+
+	code, stdout, _ := execWorkflow("get", "dotted", "--slot", "review.api", "--workflows-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	for _, want := range []string{"slot: review.api\n", "role: reviewer\n", "Shared.", "## for: review.api", "API bits."} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("output missing %q:\n%s", want, stdout)
+		}
+	}
+	for _, notWant := range []string{"## for: coder", "Coder bits."} {
+		if strings.Contains(stdout, notWant) {
+			t.Fatalf("output should not contain %q:\n%s", notWant, stdout)
+		}
+	}
+}
+
 func TestWorkflowCLIGetErrors(t *testing.T) {
 	dir := writeCLIWorkflowDir(t)
 
@@ -267,6 +293,52 @@ func TestWorkflowCLIGetErrors(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "undeclared") {
 		t.Fatalf("undeclared slot: stderr missing %q:\n%s", "undeclared", stderr)
+	}
+}
+
+func TestWorkflowCLIMissingExplicitWorkflowsDir(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+
+	// An explicit --workflows-dir that does not exist is an error.
+	for _, args := range [][]string{
+		{"list", "--workflows-dir", missing},
+		{"get", "sample", "--workflows-dir", missing},
+		{"validate", "--workflows-dir", missing},
+	} {
+		code, _, stderr := execWorkflow(args...)
+		if code != 1 {
+			t.Fatalf("%v: exit code = %d, want 1", args, code)
+		}
+		if !strings.Contains(stderr, missing) || !strings.Contains(stderr, "does not exist") {
+			t.Fatalf("%v: stderr missing dir/error:\n%s", args, stderr)
+		}
+	}
+
+	// PADDOCK_WORKFLOWS_DIR gets the same treatment when the flag is absent.
+	t.Setenv("PADDOCK_WORKFLOWS_DIR", missing)
+	code, _, stderr := execWorkflow("list", "--json")
+	if code != 1 {
+		t.Fatalf("PADDOCK_WORKFLOWS_DIR missing dir: exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, missing) {
+		t.Fatalf("stderr missing dir:\n%s", stderr)
+	}
+}
+
+func TestWorkflowCLIDefaultDirsMayBeMissing(t *testing.T) {
+	t.Setenv("PADDOCK_WORKFLOWS_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	code, stdout, _ := execWorkflow("list", "--json")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	var specs []paddock.WorkflowSpec
+	if err := json.Unmarshal([]byte(stdout), &specs); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout)
+	}
+	if len(specs) != 0 {
+		t.Fatalf("got %d workflows, want 0", len(specs))
 	}
 }
 

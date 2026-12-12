@@ -57,7 +57,7 @@ func printWorkflowUsage(prog string, w io.Writer) {
 
 func resolveWorkflowSources(explicitDir string) []paddock.WorkflowSource {
 	if explicitDir != "" {
-		return []paddock.WorkflowSource{{Dir: explicitDir, Scope: "custom"}}
+		return []paddock.WorkflowSource{{Dir: explicitDir, Scope: "custom", Explicit: true}}
 	}
 	cwd, _ := os.Getwd()
 	return paddock.DefaultWorkflowSources(cwd)

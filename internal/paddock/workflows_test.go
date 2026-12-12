@@ -59,6 +59,59 @@ func TestLoadWorkflowParsesFrontmatterAndBody(t *testing.T) {
 	}
 }
 
+func TestLoadWorkflowDottedSlotKeys(t *testing.T) {
+	dir := t.TempDir()
+	body := "# Dotted\n\n" +
+		"Shared guidance.\n\n" +
+		"## for: review.api\n" +
+		"API review guidance.\n\n" +
+		"## for: coder\n" +
+		"Coder guidance.\n"
+	writeWorkflowFile(t, dir, "dotted.md", workflowDoc(`name = "dotted"
+description = "Dotted slot names"
+custom.key = "ignored unknown key"
+slot_review.api = "reviewer-role"
+slot_coder = "coder-role"`, body))
+
+	specs, err := LoadWorkflowSpecsFromSources([]WorkflowSource{{Dir: dir, Scope: "project"}})
+	if err != nil {
+		t.Fatalf("LoadWorkflowSpecsFromSources failed: %v", err)
+	}
+	if len(specs) != 1 {
+		t.Fatalf("got %d specs, want 1", len(specs))
+	}
+	spec := specs[0]
+	wantSlots := map[string]string{"review.api": "reviewer-role", "coder": "coder-role"}
+	if len(spec.Slots) != len(wantSlots) {
+		t.Fatalf("Slots = %v, want %v", spec.Slots, wantSlots)
+	}
+	for slot, role := range wantSlots {
+		if spec.Slots[slot] != role {
+			t.Fatalf("Slots[%q] = %q, want %q", slot, spec.Slots[slot], role)
+		}
+	}
+
+	// The get --slot path: WorkflowSlotContent resolves the dotted slot and
+	// scopes the body to shared + matching sections only.
+	role, content, err := WorkflowSlotContent(spec, "review.api")
+	if err != nil {
+		t.Fatalf("WorkflowSlotContent failed: %v", err)
+	}
+	if role != "reviewer-role" {
+		t.Fatalf("role = %q, want reviewer-role", role)
+	}
+	for _, want := range []string{"# Dotted", "Shared guidance.", "## for: review.api", "API review guidance."} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("content missing %q:\n%s", want, content)
+		}
+	}
+	for _, notWant := range []string{"## for: coder", "Coder guidance."} {
+		if strings.Contains(content, notWant) {
+			t.Fatalf("content should not contain %q:\n%s", notWant, content)
+		}
+	}
+}
+
 func TestLoadWorkflowDefaults(t *testing.T) {
 	dir := t.TempDir()
 	writeWorkflowFile(t, dir, "minimal.md", workflowDoc(`name = "minimal"
@@ -200,6 +253,11 @@ func TestLoadWorkflowParseErrors(t *testing.T) {
 			content: workflowDoc("name = \"x\"\ndescription = \"d\"\ncustom = [\"a\", \"b\"]", "body\n"),
 			want:    nil,
 		},
+		{
+			name:    "invalid key character",
+			content: workflowDoc("name = \"x\"\ndescription = \"d\"\nbad key = \"y\"", "body\n"),
+			want:    []string{"invalid key"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -250,7 +308,7 @@ func TestDefaultWorkflowSourcesEnvOverride(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PADDOCK_WORKFLOWS_DIR", dir)
 	sources := DefaultWorkflowSources(t.TempDir())
-	if len(sources) != 1 || sources[0].Dir != dir || sources[0].Scope != "custom" {
+	if len(sources) != 1 || sources[0].Dir != dir || sources[0].Scope != "custom" || !sources[0].Explicit {
 		t.Fatalf("unexpected sources: %+v", sources)
 	}
 }
@@ -275,6 +333,31 @@ func TestDefaultWorkflowSourcesProjectAndGlobal(t *testing.T) {
 	wantGlobal := filepath.Join(xdg, "paddock", "workflows")
 	if sources[1].Dir != wantGlobal || sources[1].Scope != "global" {
 		t.Fatalf("unexpected global source: %+v", sources[1])
+	}
+}
+
+func TestLoadWorkflowSpecsMissingDir(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+
+	// Explicitly requested dirs (--workflows-dir / PADDOCK_WORKFLOWS_DIR)
+	// must exist; a missing one is an error rather than an empty listing.
+	_, err := LoadWorkflowSpecsFromSources([]WorkflowSource{{Dir: missing, Scope: "custom", Explicit: true}})
+	if err == nil {
+		t.Fatal("expected error for missing explicit workflows dir")
+	}
+	if !strings.Contains(err.Error(), missing) {
+		t.Fatalf("error %q does not mention dir %q", err.Error(), missing)
+	}
+
+	// Discovered project/global dirs may legitimately not exist.
+	for _, scope := range []string{"project", "global"} {
+		specs, err := LoadWorkflowSpecsFromSources([]WorkflowSource{{Dir: missing, Scope: scope}})
+		if err != nil {
+			t.Fatalf("scope %s: unexpected error: %v", scope, err)
+		}
+		if len(specs) != 0 {
+			t.Fatalf("scope %s: got %d specs, want 0", scope, len(specs))
+		}
 	}
 }
 
@@ -501,6 +584,30 @@ func TestValidateWorkflowValid(t *testing.T) {
 	issues := ValidateWorkflow(spec, roles)
 	if len(issues) != 0 {
 		t.Fatalf("expected no issues, got: %+v", issues)
+	}
+}
+
+func TestValidateWorkflowDottedSlotKeys(t *testing.T) {
+	dir := t.TempDir()
+	writeWorkflowFile(t, dir, "dotted.md", workflowDoc(`name = "dotted"
+description = "Dotted slot names"
+slot_review.api = "reviewer-role"`, "shared\n\n## for: review.api\napi bits\n"))
+
+	specs, err := LoadWorkflowSpecsFromSources([]WorkflowSource{{Dir: dir, Scope: "project"}})
+	if err != nil {
+		t.Fatalf("LoadWorkflowSpecsFromSources failed: %v", err)
+	}
+	roles := []RoleSpec{{Name: "reviewer-role"}}
+	if issues := ValidateWorkflows(specs, roles); len(issues) != 0 {
+		t.Fatalf("expected no issues for dotted slot, got: %+v", issues)
+	}
+
+	// A ## for: heading with a dotted name is still undeclared when no
+	// matching slot_<dotted> binding exists.
+	specs[0].Slots = nil
+	issues := ValidateWorkflows(specs, roles)
+	if len(issues) != 1 || !strings.Contains(issues[0].Message, `undeclared slot "review.api"`) {
+		t.Fatalf("expected undeclared slot issue, got: %+v", issues)
 	}
 }
 
