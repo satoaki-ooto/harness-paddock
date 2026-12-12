@@ -34,6 +34,8 @@ func Run(prog string, args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "list":
 		return runList(prog, args[1:], stdout, stderr)
+	case "context":
+		return runContext(prog, args[1:], stdout, stderr)
 	case "role":
 		return runRole(prog, args[1:], stdout, stderr)
 	case "workflow":
@@ -52,7 +54,7 @@ func Run(prog string, args []string, stdout, stderr io.Writer) int {
 }
 
 func printUsage(prog string, w io.Writer) {
-	fmt.Fprintf(w, "Usage:\n  %s <subcommand> [flags]\n\nSubcommands:\n  list    List Herdr workspaces, tabs, panes, agents, and roles\n  role    Inspect and assign roles (list, get, set, unset)\n  workflow  Inspect and validate workflow definitions (list, get, validate)\n  spawn   Launch a role-assigned agent in a worktree or sibling pane\n  close   Close a managed pane/agent and remove it from state.json\n  skill   Manage the embedded agent skill (print, install, uninstall)\n", prog)
+	fmt.Fprintf(w, "Usage:\n  %s <subcommand> [flags]\n\nSubcommands:\n  list    List Herdr workspaces, tabs, panes, agents, and roles\n  context  Print the calling pane's verified role/run identity\n  role    Inspect and assign roles (list, get, set, unset)\n  workflow  Inspect and validate workflow definitions (list, get, validate)\n  spawn   Launch a role-assigned agent in a worktree or sibling pane\n  close   Close a managed pane/agent and remove it from state.json\n  skill   Manage the embedded agent skill (print, install, uninstall)\n", prog)
 }
 
 func runList(prog string, args []string, stdout, stderr io.Writer) int {
