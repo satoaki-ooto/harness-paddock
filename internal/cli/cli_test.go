@@ -1,0 +1,112 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// installFakeHerdr installs a stub `herdr` answering `api snapshot` with
+// snapshotJSON and points PATH/HERDR_ENV at it for `pdk list` tests.
+func installFakeHerdr(t *testing.T, snapshotJSON string) {
+	t.Helper()
+	dir := writeFakeHerdrSnapshot(t, snapshotJSON)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("HERDR_ENV", "1")
+}
+
+const listRunSnapshotJSON = `{"result":{"snapshot":{
+	"workspaces": [{"workspace_id": "w1", "label": "run workspace"}],
+	"tabs": [{"tab_id": "w1:t1", "workspace_id": "w1", "label": "1"}],
+	"panes": [
+		{"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "terminal_id": "term-live-1", "cwd": "/repo", "agent": "claude", "agent_status": "working"},
+		{"pane_id": "w1:p2", "tab_id": "w1:t1", "workspace_id": "w1", "terminal_id": "term-live-2", "cwd": "/repo", "agent": "devin", "agent_status": "idle"},
+		{"pane_id": "w1:p3", "tab_id": "w1:t1", "workspace_id": "w1", "terminal_id": "term-live-3", "cwd": "/repo", "agent_status": "unknown"}
+	],
+	"agents": [
+		{"pane_id": "w1:p1", "agent": "claude", "name": "coder-1", "agent_status": "working"},
+		{"pane_id": "w1:p2", "agent": "devin", "name": "devin-1", "agent_status": "idle"}
+	]
+}}}`
+
+const listRunStateJSON = `{
+	"by_pane_id": {
+		"w1:p1": {"role": "coder", "run_id": "run-1", "wi_id": "wi-1", "attempt_id": "att-1", "terminal_id": "term-live-1"},
+		"w1:p2": {"role": "reviewer", "run_id": "run-1", "attempt_id": "att-2", "terminal_id": "term-old-2"},
+		"w1:p3": {"role": "runner", "run_id": "run-1", "attempt_id": "att-3"}
+	}
+}`
+
+func writeListRunState(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte(listRunStateJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func runListCapture(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := Run("pdk", append([]string{"list"}, args...), &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+func TestListRunFilterCLIJSON(t *testing.T) {
+	installFakeHerdr(t, listRunSnapshotJSON)
+	stateFile := writeListRunState(t)
+
+	code, stdout, stderr := runListCapture(t, "--run", "run-1", "--agents-only", "--json", "--state-file", stateFile)
+	if code != 0 {
+		t.Fatalf("runList exit code = %d, stderr:\n%s", code, stderr)
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal([]byte(stdout), &entries); err != nil {
+		t.Fatalf("stdout is not a JSON entry list: %v\n%s", err, stdout)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("got %d entries, want 1:\n%s", len(entries), stdout)
+	}
+	if entries[0]["pane_id"] != "w1:p1" {
+		t.Fatalf("entry pane_id = %v, want w1:p1:\n%s", entries[0]["pane_id"], stdout)
+	}
+}
+
+func TestListRunFilterCLIText(t *testing.T) {
+	installFakeHerdr(t, listRunSnapshotJSON)
+	stateFile := writeListRunState(t)
+
+	code, stdout, stderr := runListCapture(t, "--run", "run-1", "--state-file", stateFile)
+	if code != 0 {
+		t.Fatalf("runList exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if !strings.Contains(stdout, "w1:p1") {
+		t.Fatalf("text output missing verified pane w1:p1:\n%s", stdout)
+	}
+	for _, stale := range []string{"w1:p2", "w1:p3"} {
+		if strings.Contains(stdout, stale) {
+			t.Fatalf("text output must exclude %s (stale/missing anchor):\n%s", stale, stdout)
+		}
+	}
+}
+
+func TestListRunFilterCLINoMatch(t *testing.T) {
+	installFakeHerdr(t, listRunSnapshotJSON)
+	stateFile := writeListRunState(t)
+
+	code, stdout, stderr := runListCapture(t, "--run", "run-9", "--json", "--state-file", stateFile)
+	if code != 0 {
+		t.Fatalf("runList exit code = %d, stderr:\n%s", code, stderr)
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal([]byte(stdout), &entries); err != nil {
+		t.Fatalf("stdout is not a JSON entry list: %v\n%s", err, stdout)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("got %d entries for unknown run, want 0:\n%s", len(entries), stdout)
+	}
+}

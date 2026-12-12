@@ -560,17 +560,24 @@ func TestWriteSpawnResultJSONTabFields(t *testing.T) {
 // to <dir>/herdr.log so tests can prove the stub was (or was not) called.
 func writeFakeHerdr(t *testing.T) string {
 	t.Helper()
+	return writeFakeHerdrSnapshot(t, `{"result":{"snapshot":{"workspaces":[{"workspace_id":"ws-test-caller","label":"test","active_tab_id":"ws-test-caller:t1"}],"tabs":[{"tab_id":"ws-test-caller:t1","workspace_id":"ws-test-caller","label":"main"}],"panes":[{"pane_id":"ws-test-caller:p1","tab_id":"ws-test-caller:t1","workspace_id":"ws-test-caller"}],"agents":[]}}}`)
+}
+
+// writeFakeHerdrSnapshot is writeFakeHerdr with a caller-supplied snapshot
+// payload (embedded in a single-quoted shell string; must not contain ').
+func writeFakeHerdrSnapshot(t *testing.T, snapshotJSON string) string {
+	t.Helper()
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "herdr.log")
 	script := fmt.Sprintf(`#!/bin/sh
 echo "herdr $*" >> '%s'
 if [ "$1" = "api" ] && [ "$2" = "snapshot" ]; then
-	printf '%%s\n' '{"result":{"snapshot":{"workspaces":[{"workspace_id":"ws-test-caller","label":"test","active_tab_id":"ws-test-caller:t1"}],"tabs":[{"tab_id":"ws-test-caller:t1","workspace_id":"ws-test-caller","label":"main"}],"panes":[{"pane_id":"ws-test-caller:p1","tab_id":"ws-test-caller:t1","workspace_id":"ws-test-caller"}],"agents":[]}}}'
+	printf '%%s\n' '%s'
 	exit 0
 fi
 echo "fake herdr: unexpected invocation: $*" >&2
 exit 1
-`, logPath)
+`, logPath, snapshotJSON)
 	path := filepath.Join(dir, "herdr")
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -689,5 +696,102 @@ func TestSpawnHelpTextPlacementFlags(t *testing.T) {
 		if !strings.Contains(stderr, want) {
 			t.Fatalf("help output missing %q:\n%s", want, stderr)
 		}
+	}
+}
+
+func TestSpawnIdentityCLIDryRunJSON(t *testing.T) {
+	dir := writeSpawnRoleDir(t, `name = "inspector"
+default_kind = "claude"
+`)
+	code, stdout, stderr := runSpawnCapture(t, "pdk", []string{
+		"--role", "inspector", "--roles-dir", dir, "--dry-run", "--json",
+		"--run", "run-1", "--wi", "wi-1", "--ref", "gh:org/repo#12",
+		"--parent-run", "run-0", "--mode", "fleet",
+	})
+	if code != 0 {
+		t.Fatalf("runSpawn exit code = %d, stderr:\n%s", code, stderr)
+	}
+	var res paddock.SpawnResult
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Fatalf("stdout is not a SpawnResult JSON: %v\n%s", err, stdout)
+	}
+	if !res.DryRun {
+		t.Fatal("expected dry_run = true")
+	}
+	if res.RunID != "run-1" || res.WorkItemID != "wi-1" || res.ParentRun != "run-0" ||
+		res.Ref != "gh:org/repo#12" || res.Mode != "fleet" {
+		t.Fatalf("unexpected identity fields: %+v", res)
+	}
+	if res.AttemptID == "" {
+		t.Fatal("expected preview attempt_id")
+	}
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(stdout), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"run_id", "wi_id", "attempt_id", "parent_run", "ref", "mode"} {
+		if _, ok := raw[key]; !ok {
+			t.Fatalf("JSON output missing %q:\n%s", key, stdout)
+		}
+	}
+	if _, ok := raw["terminal_id"]; ok {
+		t.Fatalf("dry-run JSON must not record terminal_id anchor:\n%s", stdout)
+	}
+}
+
+func TestSpawnIdentityCLITextMarksDryRun(t *testing.T) {
+	dir := writeSpawnRoleDir(t, `name = "inspector"
+default_kind = "claude"
+`)
+	code, stdout, stderr := runSpawnCapture(t, "pdk", []string{
+		"--role", "inspector", "--roles-dir", dir, "--dry-run",
+		"--run", "run-1", "--wi", "wi-1", "--mode", "swarm",
+	})
+	if code != 0 {
+		t.Fatalf("runSpawn exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if !strings.Contains(stdout, "[dry-run] run=run-1 wi=wi-1 attempt=att-") {
+		t.Fatalf("text output missing [dry-run] identity preview:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, " mode=swarm") {
+		t.Fatalf("text output missing mode=swarm:\n%s", stdout)
+	}
+	if strings.Count(stdout, "\n") < 3 {
+		t.Fatalf("expected header + identity + commands:\n%s", stdout)
+	}
+}
+
+func TestSpawnIdentityCLIValidationErrors(t *testing.T) {
+	dir := writeSpawnRoleDir(t, `name = "inspector"
+default_kind = "claude"
+`)
+	tests := []struct {
+		name       string
+		args       []string
+		wantStderr string
+	}{
+		{"run path traversal", []string{"--run", "../escape", "--dry-run"}, "invalid identifier"},
+		{"run uppercase", []string{"--run", "Run-1", "--dry-run"}, "invalid identifier"},
+		{"wi without run", []string{"--wi", "wi-1", "--dry-run"}, "require an active run"},
+		{"ref without run", []string{"--ref", "gh:x#1", "--dry-run"}, "require an active run"},
+		{"parent-run without run", []string{"--parent-run", "run-0", "--dry-run"}, "require an active run"},
+		{"mode without run", []string{"--mode", "fleet", "--dry-run"}, "require an active run"},
+		{"invalid mode", []string{"--run", "run-1", "--mode", "bogus", "--dry-run"}, "--mode"},
+		{"ref newline", []string{"--run", "run-1", "--ref", "a\nb", "--dry-run"}, "--ref"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			args := append([]string{"--role", "inspector", "--roles-dir", dir}, tt.args...)
+			code, stdout, stderr := runSpawnCapture(t, "pdk", args)
+			if code == 0 {
+				t.Fatalf("runSpawn exit code = 0, want non-zero\nstdout:\n%s", stdout)
+			}
+			if stdout != "" {
+				t.Fatalf("expected empty stdout on validation failure, got:\n%s", stdout)
+			}
+			if !strings.Contains(stderr, tt.wantStderr) {
+				t.Fatalf("stderr %q does not contain %q", stderr, tt.wantStderr)
+			}
+		})
 	}
 }

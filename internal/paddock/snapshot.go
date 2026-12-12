@@ -98,6 +98,10 @@ type Entry struct {
 	SessionID        string `json:"session_id,omitempty"`
 	Role             string `json:"role,omitempty"`
 	Purpose          string `json:"purpose,omitempty"`
+	// runID is the recorded run identity, exposed only when the entry's
+	// terminal_id anchor verifies against the live pane. Internal to
+	// BuildEntries/FilterEntries; never serialized.
+	runID string
 }
 
 type Filter struct {
@@ -105,6 +109,7 @@ type Filter struct {
 	Worktree   string
 	Role       string
 	Kind       string
+	RunID      string
 	AgentsOnly bool
 }
 
@@ -168,6 +173,9 @@ func matchesFilter(e Entry, f Filter) bool {
 	if f.Kind != "" && e.AgentKind != f.Kind {
 		return false
 	}
+	if f.RunID != "" && e.runID != f.RunID {
+		return false
+	}
 	return true
 }
 
@@ -209,7 +217,7 @@ func buildEntry(p Pane, w Workspace, t Tab, a Agent, st State) Entry {
 	}
 	applyWorktree(&e, w.Worktree)
 	applyAgent(&e, a, p.AgentSession)
-	applyRole(&e, st)
+	applyRole(&e, st, p.TerminalID)
 	return e
 }
 
@@ -241,16 +249,28 @@ func applyAgent(e *Entry, a Agent, paneSession *AgentSession) {
 	}
 }
 
-func applyRole(e *Entry, st State) {
+func applyRole(e *Entry, st State, liveTerminalID string) {
 	if meta, ok := st.ByPaneID[e.PaneID]; ok {
 		e.Role = meta.Role
 		e.Purpose = meta.Purpose
+		e.runID = verifiedRunID(meta, liveTerminalID)
 		return
 	}
 	if e.AgentName != "" {
 		if meta, ok := st.ByAgentName[e.AgentName]; ok {
 			e.Role = meta.Role
 			e.Purpose = meta.Purpose
+			e.runID = verifiedRunID(meta, liveTerminalID)
 		}
 	}
+}
+
+// verifiedRunID returns meta.RunID only when the recorded terminal_id anchor
+// is present and matches the live pane's terminal_id; mismatched, missing, or
+// empty anchors yield "" so --run filtering excludes the stale entry.
+func verifiedRunID(meta RoleMeta, liveTerminalID string) string {
+	if meta.RunID == "" || meta.TerminalID == "" || meta.TerminalID != liveTerminalID {
+		return ""
+	}
+	return meta.RunID
 }

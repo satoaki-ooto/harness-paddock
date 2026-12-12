@@ -35,6 +35,11 @@ type SpawnRequest struct {
 	Tab         *string
 	TabLabel    *string
 	Direction   *string
+	RunID       string
+	WorkItemID  string
+	Ref         string
+	ParentRun   string
+	Mode        string
 	// From HERDR_WORKSPACE_ID; not a targeting override.
 	CallerWorkspaceID string
 }
@@ -54,6 +59,12 @@ type SpawnResult struct {
 	Launcher        string     `json:"launcher"`
 	DryRun          bool       `json:"dry_run,omitempty"`
 	PlannedCommands [][]string `json:"planned_commands,omitempty"`
+	RunID           string     `json:"run_id,omitempty"`
+	WorkItemID      string     `json:"wi_id,omitempty"`
+	AttemptID       string     `json:"attempt_id,omitempty"`
+	ParentRun       string     `json:"parent_run,omitempty"`
+	Ref             string     `json:"ref,omitempty"`
+	Mode            string     `json:"mode,omitempty"`
 }
 
 type resolvedSpawn struct {
@@ -74,17 +85,21 @@ type paneTarget struct {
 }
 
 func Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, error) {
+	identity, err := resolveIdentity(req)
+	if err != nil {
+		return SpawnResult{}, err
+	}
 	resolved, err := resolveSpawnConfig(req)
 	if err != nil {
 		return SpawnResult{}, err
 	}
 	if req.DryRun {
-		return buildDryRunResult(req, resolved), nil
+		return buildDryRunResult(req, resolved, identity), nil
 	}
 	if os.Getenv("HERDR_ENV") != "1" {
 		return SpawnResult{}, errors.New("not running inside Herdr (HERDR_ENV != 1)")
 	}
-	return executeSpawn(ctx, req, resolved)
+	return executeSpawn(ctx, req, resolved, identity)
 }
 
 func resolveSpawnConfig(req SpawnRequest) (resolvedSpawn, error) {
@@ -119,10 +134,17 @@ func resolveSpawnConfig(req SpawnRequest) (resolvedSpawn, error) {
 	return resolvedSpawn{spec: spec, profile: profile, model: model, effort: effort, agentArgs: agentArgs, placement: placement}, nil
 }
 
-func executeSpawn(ctx context.Context, req SpawnRequest, r resolvedSpawn) (SpawnResult, error) {
+func executeSpawn(ctx context.Context, req SpawnRequest, r resolvedSpawn, identity RunIdentity) (SpawnResult, error) {
 	target, err := ensureTargetPane(ctx, req, r.placement)
 	if err != nil {
 		return SpawnResult{}, err
+	}
+	var terminalID string
+	if identity.RunID != "" {
+		terminalID, err = captureTerminalID(ctx, target.paneID)
+		if err != nil {
+			return SpawnResult{}, err
+		}
 	}
 	agentName := req.Name
 	if agentName == "" && r.profile.HerdrNative {
@@ -131,13 +153,14 @@ func executeSpawn(ctx context.Context, req SpawnRequest, r resolvedSpawn) (Spawn
 	if err := launchAgent(ctx, r.profile, agentName, target.paneID, r.agentArgs); err != nil {
 		return SpawnResult{}, err
 	}
-	if err := recordRoleState(req.StateFile, target.paneID, r.spec.Name, req.Purpose); err != nil {
+	meta := identity.roleMeta(r.spec.Name, req.Purpose, terminalID)
+	if err := recordRoleState(req.StateFile, target.paneID, meta); err != nil {
 		return SpawnResult{}, err
 	}
 	if err := submitInitialTask(ctx, r, agentName, req.Task, req.Wait); err != nil {
 		return SpawnResult{}, err
 	}
-	return SpawnResult{
+	res := SpawnResult{
 		WorkspaceID:  target.workspaceID,
 		TabID:        target.tabID,
 		TabLabel:     target.tabLabel,
@@ -150,7 +173,27 @@ func executeSpawn(ctx context.Context, req SpawnRequest, r resolvedSpawn) (Spawn
 		Purpose:      req.Purpose,
 		WorktreePath: target.worktreePath,
 		Launcher:     launcherName(r.profile),
-	}, nil
+	}
+	identity.applyToSpawnResult(&res)
+	return res, nil
+}
+
+// captureTerminalID resolves the pane's terminal_id from a fresh snapshot.
+// It fails closed so a --run spawn never launches an unanchored agent.
+func captureTerminalID(ctx context.Context, paneID string) (string, error) {
+	snap, err := fetchSnapshot(ctx)
+	if err != nil {
+		return "", fmt.Errorf("snapshot lookup for terminal_id anchor: %w", err)
+	}
+	for _, p := range snap.Panes {
+		if p.PaneID == paneID {
+			if p.TerminalID == "" {
+				return "", fmt.Errorf("pane %s has empty terminal_id in snapshot", paneID)
+			}
+			return p.TerminalID, nil
+		}
+	}
+	return "", fmt.Errorf("pane %s not found in snapshot", paneID)
 }
 
 func ensureTargetPane(ctx context.Context, req SpawnRequest, plan placementPlan) (paneTarget, error) {
@@ -336,12 +379,12 @@ func launchAgent(ctx context.Context, p AgentProfile, name, paneID string, args 
 	return err
 }
 
-func recordRoleState(stateFile, paneID, role, purpose string) error {
+func recordRoleState(stateFile, paneID string, meta RoleMeta) error {
 	st, err := LoadState(stateFile)
 	if err != nil {
 		return err
 	}
-	SetRole(&st, paneID, RoleMeta{Role: role, Purpose: purpose})
+	SetRoleMeta(&st, paneID, meta)
 	return SaveState(stateFile, st)
 }
 
@@ -361,7 +404,7 @@ func submitInitialTask(ctx context.Context, r resolvedSpawn, agentName, task str
 	return err
 }
 
-func buildDryRunResult(req SpawnRequest, r resolvedSpawn) SpawnResult {
+func buildDryRunResult(req SpawnRequest, r resolvedSpawn, identity RunIdentity) SpawnResult {
 	cmds := plannedTargetCommands(req, r.placement)
 	agentName := firstNonEmpty(req.Name, MakeAgentName(r.spec.Name, "<pane>"))
 	if r.profile.HerdrNative {
@@ -383,7 +426,7 @@ func buildDryRunResult(req SpawnRequest, r resolvedSpawn) SpawnResult {
 		cmds = append(cmds, []string{"herdr", "pane", "run", "<pane_id>", fullCmd})
 		agentName = ""
 	}
-	return SpawnResult{
+	res := SpawnResult{
 		AgentName:       agentName,
 		Kind:            r.profile.Kind,
 		Model:           r.model,
@@ -394,6 +437,8 @@ func buildDryRunResult(req SpawnRequest, r resolvedSpawn) SpawnResult {
 		DryRun:          true,
 		PlannedCommands: cmds,
 	}
+	identity.applyToSpawnResult(&res)
+	return res
 }
 
 func launcherName(p AgentProfile) string {
