@@ -550,8 +550,30 @@ func forSlotHeading(line string) (string, bool) {
 		return "", false
 	}
 	rest = strings.TrimSpace(rest)
+	rest = stripATXClosing(rest)
 	if !strings.HasPrefix(rest, "for:") {
 		return "", false
 	}
 	return strings.TrimSpace(rest[len("for:"):]), true
+}
+
+// stripATXClosing removes a CommonMark ATX closing sequence from heading
+// text: a trailing run of '#' preceded by a space or tab, or the whole text
+// when it consists only of '#'. '#' not preceded by whitespace (e.g.
+// "reviewer#") is heading content, not a closing sequence.
+func stripATXClosing(s string) string {
+	i := len(s)
+	for i > 0 && s[i-1] == '#' {
+		i--
+	}
+	if i == len(s) {
+		return s
+	}
+	if i == 0 {
+		return ""
+	}
+	if s[i-1] != ' ' && s[i-1] != '\t' {
+		return s
+	}
+	return strings.TrimRight(s[:i], " \t")
 }

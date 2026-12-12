@@ -552,6 +552,38 @@ func TestSplitWorkflowBodyHeadings(t *testing.T) {
 				{slot: "", body: "## for:\ncontent\n"},
 			},
 		},
+		{
+			name:       "closing hashes stripped from for heading",
+			body:       "intro\n\n## for: reviewer ##\ncontent\n",
+			wantShared: "intro\n",
+			wantSection: []workflowSection{
+				{slot: "reviewer", body: "## for: reviewer ##\ncontent\n"},
+			},
+		},
+		{
+			name:       "closing hashes with trailing spaces stripped",
+			body:       "intro\n\n## for: reviewer ###   \ncontent\n",
+			wantShared: "intro\n",
+			wantSection: []workflowSection{
+				{slot: "reviewer", body: "## for: reviewer ###   \ncontent\n"},
+			},
+		},
+		{
+			name:       "hash not preceded by space stays in slot",
+			body:       "intro\n\n## for: reviewer#\ncontent\n",
+			wantShared: "intro\n",
+			wantSection: []workflowSection{
+				{slot: "reviewer#", body: "## for: reviewer#\ncontent\n"},
+			},
+		},
+		{
+			name:       "for heading with only closing hashes",
+			body:       "intro\n\n## for: ##\ncontent\n",
+			wantShared: "intro\n",
+			wantSection: []workflowSection{
+				{slot: "", body: "## for: ##\ncontent\n"},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
