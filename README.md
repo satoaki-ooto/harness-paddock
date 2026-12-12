@@ -12,7 +12,7 @@ A lightweight Go CLI for role-based AI coding agent orchestration on top of [Her
 | **Agent (`kind`)** | The coding agent binary running in a pane | `claude`, `agy`, `devin`, `droid`, `pi`, `pig`, `octet` |
 | **Role** | A reusable role blueprint defined in TOML (purpose, default kind, model/effort, `extra_args`, instructions) | `planner`, `tech-lead`, `researcher`, `reviewer`, `coder`, `inspector` |
 | **Workflow** | A layered Markdown definition binding role names to workflow slots plus shared/per-slot prompt context | `issue-to-pr` |
-| **Run / Work Item** | Optional execution correlation recorded at spawn: `run_id` groups related spawns, `wi_id` names a work item inside a run, `attempt_id` identifies one spawn attempt | `run-17f3a2c9-1b2c3d4e`, `wi-1`, `att-17f3a2c9-9f8e7d6c` |
+| **Run / Work Item** | Optional execution correlation recorded at spawn: `run_id` groups related spawns, `wi_id` names a work item inside a run, `attempt_id` identifies one spawn attempt | `run-6b1d44c5-190df939`, `wi-1`, `att-6b1d44c5-c32244d7` |
 | **State (`state.json`)** | Runtime mapping of active panes/agents to assigned roles, purposes, and run identity | `~/.local/state/paddock/state.json` |
 | **Skill (`SKILL.md`)** | Instructions teaching a parent agent how to drive `pdk` | `~/.agents/skills/.../SKILL.md` |
 
@@ -21,6 +21,7 @@ A lightweight Go CLI for role-based AI coding agent orchestration on top of [Her
 - **Role definitions** (merged in priority order; project overrides global on name collision):
   1. `.paddock/roles/*.toml` (searched upward from `cwd` to `.git`)
   2. `~/.config/paddock/roles/*.toml` (or `$XDG_CONFIG_HOME/paddock/roles/*.toml`)
+  - `PADDOCK_ROLES_DIR` replaces discovery entirely.
 - **Workflow definitions** (same project-over-global precedence; project wins on name collision):
   1. `.paddock/workflows/*.md` (searched upward from `cwd` to `.git`)
   2. `~/.config/paddock/workflows/*.md` (or `$XDG_CONFIG_HOME/paddock/workflows/*.md`)
@@ -128,7 +129,7 @@ pdk workflow validate issue-to-pr # validate one workflow
 pdk workflow validate --roles-dir /path/to/roles   # check slot bindings against a custom role dir
 ```
 
-`validate` checks frontmatter syntax, required fields, `default_mode`, slot identifier syntax, that every `slot_<slot>` references a role resolvable from the role sources (`--roles-dir`, else project `.paddock/roles/` -> global `~/.config/paddock/roles/`), and that every `## for: <slot>` heading names a declared slot. The starter workflow `.paddock/workflows/issue-to-pr.md` binds the standard team roles (`planner`, `tech-lead`, `researcher`, `coder`, `reviewer`, `coordinator`), so it validates only where those roles are installed.
+`validate` checks frontmatter syntax, required fields, `default_mode`, slot identifier syntax, that every `slot_<slot>` references a role resolvable from the role sources (`--roles-dir`, else `PADDOCK_ROLES_DIR`, else project `.paddock/roles/` -> global `~/.config/paddock/roles/`), and that every `## for: <slot>` heading names a declared slot. The starter workflow `.paddock/workflows/issue-to-pr.md` binds the standard team roles (`planner`, `tech-lead`, `researcher`, `coder`, `reviewer`, `coordinator`), so it validates only where those roles are installed.
 
 ## Run Identity & Workflow-Aware Spawn
 
@@ -147,7 +148,7 @@ pdk workflow validate --roles-dir /path/to/roles   # check slot bindings against
 
 Rules:
 
-- `--wi`, `--ref`, `--parent-run`, and `--mode` require an active run (`--run` or `--workflow`). IDs must match `^[a-z0-9][a-z0-9._-]{0,63}$`; a fresh `attempt_id` (`att-<unix>-<rand>`) is generated per spawn whenever a run is active.
+- `--wi`, `--ref`, `--parent-run`, and `--mode` require an active run (`--run` or `--workflow`). IDs must match `^[a-z0-9][a-z0-9._-]{0,63}$`; a fresh `attempt_id` (`att-<unix-hex>-<rand-hex>`) is generated per spawn whenever a run is active.
 - With `--workflow` + `--slot`, the role resolves from the slot binding; passing a conflicting `--role` fails fast. With `--workflow` + `--role` and no `--slot`, exactly one matching slot is auto-selected, zero matches inject only the shared section, and multiple matches fail fast asking for `--slot`.
 - The delivered prompt is composed deterministically as **Role instructions -> Workflow context (shared + slot) -> `--task`**; workflow context is delivered even when `--task` is omitted. Non-native kinds (`pig`, `octet`) fail fast when workflow context is non-empty.
 - `--dry-run` previews the resolved role/slot and planned commands fully offline, including generated run/attempt IDs that are not persisted.
@@ -156,13 +157,13 @@ Rules:
 ```bash
 pdk spawn --workflow issue-to-pr --slot coder --wi wi-1 --ref "gh:org/repo#26" \
   --task "Implement tasks 1.1-1.2" --dry-run --json
-pdk spawn --branch feat/x --role coder --run run-abc123 --wi wi-2 --task "..."
+pdk spawn --branch feat/x --role coder --run run-6b1d44c5-190df939 --wi wi-2 --task "..."
 ```
 
 Filter live panes by run or workflow (entries match only while their recorded `terminal_id` anchor verifies against the live pane):
 
 ```bash
-pdk list --run run-abc123
+pdk list --run run-6b1d44c5-190df939
 pdk list --workflow issue-to-pr --agents-only --json
 ```
 
@@ -257,7 +258,7 @@ pdk skill uninstall --agent claude       # remove installed skill
 pdk list
 pdk list --agents-only
 pdk list --role reviewer --json
-pdk list --run run-abc123 --workflow issue-to-pr   # filter by run identity / workflow
+pdk list --run run-6b1d44c5-190df939 --workflow issue-to-pr   # filter by run identity / workflow
 
 # 1b. Inspect and validate workflow definitions
 pdk workflow list

@@ -587,3 +587,26 @@ func TestWorkflowCLIValidateSingleName(t *testing.T) {
 		t.Fatalf("unknown workflow name: stderr missing %q:\n%s", "not found", stderr)
 	}
 }
+
+func TestWorkflowCLIValidateStarterWorkflow(t *testing.T) {
+	// The shipped starter workflow must stay valid in CI: point --workflows-dir
+	// at the repo's .paddock/workflows and --roles-dir at stub roles covering
+	// every slot binding (slot IDs differ from role names, e.g. tech_lead).
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wfDir := filepath.Join(repoRoot, ".paddock", "workflows")
+	roleDir := t.TempDir()
+	for _, role := range []string{"planner", "tech-lead", "researcher", "coder", "reviewer", "coordinator"} {
+		writeRoleTOML(t, roleDir, role, "name = \""+role+"\"\n")
+	}
+
+	code, stdout, _ := execWorkflow("validate", "issue-to-pr", "--workflows-dir", wfDir, "--roles-dir", roleDir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0\nstdout:\n%s", code, stdout)
+	}
+	if !strings.Contains(stdout, "ok: issue-to-pr") {
+		t.Fatalf("validate output missing ok line:\n%s", stdout)
+	}
+}

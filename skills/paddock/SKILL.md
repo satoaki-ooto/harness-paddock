@@ -92,14 +92,14 @@ pdk spawn --role "<role>" --tab "<tab-id|label>" [--direction right|down] \
 Prefer `--workflow`/`--slot` over repeating orchestration rules in `--task`: the spawned agent receives `Role instructions -> Workflow context (shared + matching ## for: <slot> section) -> --task`, and workflow context is delivered even when `--task` is omitted.
 
 ```bash
-# Resolve the role from the workflow's slot binding (planner/tech-lead/researcher/coder/reviewer/coordinator for issue-to-pr)
+# Resolve the role from the workflow's slot binding (slot IDs for issue-to-pr: planner/tech_lead/researcher/coder/reviewer/coordinator)
 pdk spawn --workflow "<name>" --slot "<slot>" \
   --run "<run-id>" --wi "<wi-id>" --ref "<external-ref>" --parent-run "<run-id>" --mode fleet|swarm \
   --task "<self-contained task instructions>" --wait --json
 ```
 
 - `--slot` requires `--workflow`; with `--workflow` + `--slot` the role resolves from the slot binding (a conflicting `--role` fails fast). With `--workflow` + `--role` and no `--slot`, exactly one matching slot is auto-selected, zero matches inject only the shared section, and multiple matches fail fast asking for `--slot`. Omitting both `--role` and `--slot` fails fast.
-- `--run`/`--wi`/`--ref`/`--parent-run`/`--mode` record run identity in `state.json` and `SpawnResult`; `--wi`, `--ref`, `--parent-run`, and `--mode` require an active run (`--run` or `--workflow`). IDs must match `^[a-z0-9][a-z0-9._-]{0,63}$` (`--ref` allows any non-empty string up to 256 bytes without control characters). When `--workflow` is given without `--run`, a `run-<unix>-<rand>` ID is auto-generated — reuse the returned `run_id` via `--run` to correlate spawns in the same run; every spawn gets a fresh `attempt_id`.
+- `--run`/`--wi`/`--ref`/`--parent-run`/`--mode` record run identity in `state.json` and `SpawnResult`; `--wi`, `--ref`, `--parent-run`, and `--mode` require an active run (`--run` or `--workflow`). IDs must match `^[a-z0-9][a-z0-9._-]{0,63}$` (`--ref` allows any non-empty string up to 256 bytes without control characters). When `--workflow` is given without `--run`, a `run-<unix-hex>-<rand-hex>` ID is auto-generated — reuse the returned `run_id` via `--run` to correlate spawns in the same run; every spawn gets a fresh `attempt_id`.
 - `--mode` defaults to the workflow's `default_mode` when unset. `--workflows-dir <dir>` overrides workflow discovery for the spawn.
 - Non-native kinds (`pig`, `octet`) fail fast when the resolved workflow context is non-empty — use a Herdr-native kind for workflow spawns.
 - `--dry-run` previews resolved role/slot, generated (non-persisted) run/attempt IDs, and planned commands fully offline.
