@@ -139,22 +139,47 @@ func runWorkflowGet(prog string, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// parseInterleaved parses flags appearing before, between, or after
+// positional arguments. The standard flag package stops at the first
+// positional, so each round parses the remaining flags and then pops one
+// positional until nothing is left. A "--" token ends flag parsing: every
+// remaining argument is positional.
+func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
+	var pos []string
+	rest := args
+	for len(rest) > 0 {
+		if err := fs.Parse(rest); err != nil {
+			return nil, err
+		}
+		remaining := fs.Args()
+		consumed := rest[:len(rest)-len(remaining)]
+		rest = remaining
+		if n := len(consumed); n > 0 && consumed[n-1] == "--" {
+			pos = append(pos, rest...)
+			break
+		}
+		if len(rest) == 0 {
+			break
+		}
+		pos = append(pos, rest[0])
+		rest = rest[1:]
+	}
+	return pos, nil
+}
+
 func parseWorkflowGetFlags(prog string, args []string, stderr io.Writer) (workflowGetOptions, error) {
 	var opts workflowGetOptions
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		opts.name = args[0]
-		args = args[1:]
-	}
 	fs := flag.NewFlagSet(prog+" workflow get", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.BoolVar(&opts.asJSON, "json", false, "output JSON")
 	fs.StringVar(&opts.slot, "slot", "", "slot identifier; prints the bound role and shared + matching sections only")
 	fs.StringVar(&opts.workflowsDir, "workflows-dir", "", "override workflow directory (skips project/global merge)")
-	if err := fs.Parse(args); err != nil {
+	pos, err := parseInterleaved(fs, args)
+	if err != nil {
 		return workflowGetOptions{}, err
 	}
-	if opts.name == "" {
-		opts.name = fs.Arg(0)
+	if len(pos) > 0 {
+		opts.name = pos[0]
 	}
 	if opts.name == "" {
 		fmt.Fprintf(stderr, "%s workflow get: workflow name is required\n", prog)
@@ -255,17 +280,16 @@ func runWorkflowValidate(prog string, args []string, stdout, stderr io.Writer) i
 }
 
 func parseWorkflowValidateFlags(prog string, args []string, stderr io.Writer) (workflowValidateOptions, error) {
-	pos, flagArgs := popLeadingPositionals(args, 1)
 	var opts workflowValidateOptions
 	fs := flag.NewFlagSet(prog+" workflow validate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.BoolVar(&opts.asJSON, "json", false, "output JSON")
 	fs.StringVar(&opts.workflowsDir, "workflows-dir", "", "override workflow directory (skips project/global merge)")
 	fs.StringVar(&opts.rolesDir, "roles-dir", "", "override role directory for slot binding checks (skips project/global merge)")
-	if err := fs.Parse(flagArgs); err != nil {
+	pos, err := parseInterleaved(fs, args)
+	if err != nil {
 		return workflowValidateOptions{}, err
 	}
-	pos = append(pos, fs.Args()...)
 	if len(pos) > 0 {
 		opts.name = pos[0]
 	}

@@ -3,8 +3,10 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -409,6 +411,156 @@ func TestWorkflowCLIValidateFailures(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("issues missing %q:\n%s", want, joined)
 		}
+	}
+}
+
+func TestParseInterleaved(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		wantPos  []string
+		wantJSON bool
+		wantSlot string
+		wantErr  bool
+	}{
+		{name: "empty", args: nil, wantPos: nil},
+		{name: "flags around positional", args: []string{"--json", "sample", "--slot", "reviewer"}, wantPos: []string{"sample"}, wantJSON: true, wantSlot: "reviewer"},
+		{name: "multiple positionals", args: []string{"a", "--json", "b", "--slot=x"}, wantPos: []string{"a", "b"}, wantJSON: true, wantSlot: "x"},
+		{name: "double dash first", args: []string{"--", "sample", "--json"}, wantPos: []string{"sample", "--json"}},
+		{name: "double dash after positional", args: []string{"sample", "--", "--json"}, wantPos: []string{"sample", "--json"}},
+		{name: "double dash after flags", args: []string{"--json", "--", "sample", "--slot", "x"}, wantPos: []string{"sample", "--slot", "x"}, wantJSON: true},
+		{name: "unknown flag after positional", args: []string{"sample", "--bogus"}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var asJSON bool
+			var slot string
+			fs := flag.NewFlagSet("test", flag.ContinueOnError)
+			fs.BoolVar(&asJSON, "json", false, "")
+			fs.StringVar(&slot, "slot", "", "")
+			pos, err := parseInterleaved(fs, tc.args)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got pos=%v", pos)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !reflect.DeepEqual(pos, tc.wantPos) {
+				t.Fatalf("pos = %v, want %v", pos, tc.wantPos)
+			}
+			if asJSON != tc.wantJSON || slot != tc.wantSlot {
+				t.Fatalf("json=%v slot=%q, want json=%v slot=%q", asJSON, slot, tc.wantJSON, tc.wantSlot)
+			}
+		})
+	}
+}
+
+func TestWorkflowCLIGetInterleavedFlags(t *testing.T) {
+	dir := writeCLIWorkflowDir(t)
+
+	// Flags before and after the workflow name are all honored.
+	code, stdout, _ := execWorkflow("get", "--json", "sample", "--slot", "reviewer", "--workflows-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	var res struct {
+		Name string `json:"name"`
+		Slot string `json:"slot"`
+		Role string `json:"role"`
+		Body string `json:"body"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout)
+	}
+	if res.Name != "sample" || res.Slot != "reviewer" || res.Role != "reviewer" {
+		t.Fatalf("unexpected slot result: %+v", res)
+	}
+	if !strings.Contains(res.Body, "Shared guidance") || !strings.Contains(res.Body, "## for: reviewer") {
+		t.Fatalf("slot body missing shared/reviewer sections:\n%s", res.Body)
+	}
+	if strings.Contains(res.Body, "## for: coder") || strings.Contains(res.Body, "Coder guidance.") {
+		t.Fatalf("slot body should exclude coder section:\n%s", res.Body)
+	}
+
+	// Name first, flags after: same result.
+	code, stdout, _ = execWorkflow("get", "sample", "--slot", "reviewer", "--json", "--workflows-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	res = struct {
+		Name string `json:"name"`
+		Slot string `json:"slot"`
+		Role string `json:"role"`
+		Body string `json:"body"`
+	}{}
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout)
+	}
+	if res.Slot != "reviewer" || res.Role != "reviewer" {
+		t.Fatalf("unexpected slot result: %+v", res)
+	}
+}
+
+func TestWorkflowCLIValidateInterleavedFlags(t *testing.T) {
+	wfDir := writeCLIWorkflowDir(t)
+	roleDir := writeCLIRoleDir(t)
+	t.Setenv("PADDOCK_WORKFLOWS_DIR", "")
+	t.Setenv("PADDOCK_ROLES_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	// Trailing --workflows-dir / --roles-dir after the name are honored:
+	// without them the default sources have no reviewer/coder roles.
+	code, stdout, _ := execWorkflow("validate", "--json", "sample", "--workflows-dir", wfDir, "--roles-dir", roleDir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	var res struct {
+		Valid  bool                    `json:"valid"`
+		Issues []paddock.WorkflowIssue `json:"issues"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout)
+	}
+	if !res.Valid || len(res.Issues) != 0 {
+		t.Fatalf("expected valid result, got: %+v", res)
+	}
+
+	// A missing trailing --workflows-dir must fail, proving the flag was parsed.
+	missing := filepath.Join(t.TempDir(), "missing")
+	code, _, stderr := execWorkflow("validate", "sample", "--workflows-dir", missing, "--roles-dir", roleDir)
+	if code != 1 {
+		t.Fatalf("missing workflows dir: exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, missing) || !strings.Contains(stderr, "does not exist") {
+		t.Fatalf("stderr missing dir/error:\n%s", stderr)
+	}
+}
+
+func TestWorkflowCLIInterleavedDoubleDash(t *testing.T) {
+	dir := writeCLIWorkflowDir(t)
+	roleDir := writeCLIRoleDir(t)
+	t.Setenv("PADDOCK_WORKFLOWS_DIR", "")
+	t.Setenv("PADDOCK_ROLES_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	// Everything after "--" is positional: "--json" is not parsed as a flag.
+	code, stdout, _ := execWorkflow("get", "sample", "--workflows-dir", dir, "--", "--json")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if !strings.Contains(stdout, "name: sample\n") || strings.Contains(stdout, `"name":`) {
+		t.Fatalf("expected text output, got:\n%s", stdout)
+	}
+
+	// "--" before the name keeps trailing flags positional too.
+	code, _, stderr := execWorkflow("validate", "--json", "--", "sample", "--workflows-dir", dir, "--roles-dir", roleDir)
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "not found") {
+		t.Fatalf("stderr missing %q:\n%s", "not found", stderr)
 	}
 }
 
