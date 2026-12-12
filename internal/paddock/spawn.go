@@ -54,6 +54,8 @@ type SpawnRequest struct {
 	RefSet       bool
 	ParentRunSet bool
 	ModeSet      bool
+	WorkflowSet  bool
+	SlotSet      bool
 	// From HERDR_WORKSPACE_ID; not a targeting override.
 	CallerWorkspaceID string
 }
@@ -158,6 +160,12 @@ func workflowSourcesFor(req SpawnRequest) []WorkflowSource {
 // role, slot, and prompt context. It performs no I/O beyond reading workflow
 // definitions and fails fast on invalid or ambiguous combinations.
 func resolveWorkflowBinding(req SpawnRequest) (workflowBinding, error) {
+	if req.WorkflowSet && req.Workflow == "" {
+		return workflowBinding{}, errors.New("--workflow must not be empty")
+	}
+	if req.SlotSet && req.Slot == "" {
+		return workflowBinding{}, errors.New("--slot must not be empty")
+	}
 	if req.Workflow == "" {
 		if req.Slot != "" {
 			return workflowBinding{}, errors.New("--slot requires --workflow")

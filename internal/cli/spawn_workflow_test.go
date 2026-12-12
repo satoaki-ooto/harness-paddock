@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -322,5 +323,39 @@ func TestSpawnWorkflowCLIEmptyContextNonNative(t *testing.T) {
 	}
 	if prompt := promptArg(t, res); prompt != "" {
 		t.Fatalf("empty workflow context must not plan a prompt, got %q", prompt)
+	}
+}
+
+func TestSpawnWorkflowCLIExplicitlyEmptyFlags(t *testing.T) {
+	rolesDir, workflowsDir := writeSpawnWorkflowDirs(t)
+	stateFile := filepath.Join(t.TempDir(), "state.json")
+	tests := []struct {
+		name       string
+		args       []string
+		wantStderr string
+	}{
+		{"empty --workflow", []string{"--workflow", "", "--role", "reviewer"}, "--workflow must not be empty"},
+		{"empty --slot", []string{"--workflow", "flow", "--slot", ""}, "--slot must not be empty"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			args := append([]string{
+				"--roles-dir", rolesDir, "--workflows-dir", workflowsDir,
+				"--state-file", stateFile, "--dry-run",
+			}, tt.args...)
+			code, stdout, stderr := runSpawnCapture(t, "pdk", args)
+			if code == 0 {
+				t.Fatalf("runSpawn exit code = %d, want non-zero\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+			}
+			if stdout != "" {
+				t.Fatalf("expected empty stdout on validation failure, got:\n%s", stdout)
+			}
+			if !strings.Contains(stderr, tt.wantStderr) {
+				t.Fatalf("stderr %q does not contain %q", stderr, tt.wantStderr)
+			}
+			if _, err := os.Stat(stateFile); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("state.json must not be created on failure (stat err = %v)", err)
+			}
+		})
 	}
 }

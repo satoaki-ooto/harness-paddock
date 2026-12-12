@@ -93,6 +93,10 @@ func parseSpawnFlags(prog string, args []string, stderr io.Writer) (spawnOptions
 			opts.req.ParentRunSet = true
 		case "mode":
 			opts.req.ModeSet = true
+		case "workflow":
+			opts.req.WorkflowSet = true
+		case "slot":
+			opts.req.SlotSet = true
 		}
 	})
 	if opts.req.Role == "" && opts.req.Workflow == "" {

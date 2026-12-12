@@ -30,7 +30,7 @@ The system SHALL resolve roles and workflow sections when `pdk spawn --workflow 
 - **THEN** if exactly 1 slot binds `<role>`, that slot is selected; if 0 slots bind `<role>`, only the shared workflow section is injected (and `slot` is empty); if 2 or more slots bind `<role>`, the command fails fast offline with a non-zero exit code
 
 #### Scenario: Invalid workflow/slot combinations and non-native workflow prompts fail fast
-- **WHEN** both `--role` and `--slot` are omitted, `--slot` is passed without `--workflow`, `--slot` and `--role` disagree with the workflow binding, the workflow is unknown/invalid (including missing bound role or undeclared `## for: <slot>`), or `--workflow` resolves to non-empty workflow context for a non-native kind (`pig`, `octet`)
+- **WHEN** both `--role` and `--slot` are omitted, `--slot` is passed without `--workflow`, `--workflow` or `--slot` is explicitly empty, `--slot` and `--role` disagree with the workflow binding, the workflow is unknown/invalid (including missing bound role or undeclared `## for: <slot>`), or `--workflow` resolves to non-empty workflow context for a non-native kind (`pig`, `octet`)
 - **THEN** `pdk spawn` fails fast offline with a non-zero exit code and no side effects
 
 #### Scenario: Workflow with empty context and omitted --task skips prompt delivery on native kinds
