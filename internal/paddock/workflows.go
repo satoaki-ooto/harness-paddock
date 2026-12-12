@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -380,6 +379,18 @@ func WorkflowSlotContent(wf WorkflowSpec, slot string) (role, content string, er
 	return role, strings.Join(parts, "\n\n"), nil
 }
 
+// WorkflowSharedContent returns the shared section of the workflow body
+// (the text before the first `## for: <slot>` heading), trimmed the same way
+// WorkflowSlotContent trims it. It returns "" when the shared section is
+// empty or absent.
+func WorkflowSharedContent(wf WorkflowSpec) string {
+	shared, _ := splitWorkflowBody(wf.Body)
+	if strings.TrimSpace(shared) == "" {
+		return ""
+	}
+	return strings.TrimRight(shared, "\n")
+}
+
 // WorkflowDisplayName returns the frontmatter name, falling back to the file
 // stem so messages about invalid (unnamed) definitions stay actionable.
 func WorkflowDisplayName(wf WorkflowSpec) string {
@@ -390,14 +401,6 @@ func WorkflowDisplayName(wf WorkflowSpec) string {
 }
 
 const workflowIdentPattern = `^[a-z0-9][a-z0-9._-]{0,63}$`
-
-// workflowIdentRe is deliberately package-local and distinctly named so it
-// cannot collide with the identifier regex introduced by #23 (identity.go).
-var workflowIdentRe = regexp.MustCompile(workflowIdentPattern)
-
-func isValidWorkflowIdent(s string) bool {
-	return workflowIdentRe.MatchString(s)
-}
 
 func ValidateWorkflow(wf WorkflowSpec, roles []RoleSpec) []WorkflowIssue {
 	return validateWorkflow(wf, roleNameSet(roles))
@@ -431,7 +434,7 @@ func validateWorkflow(wf WorkflowSpec, roleNames map[string]bool) []WorkflowIssu
 	}
 	if wf.Name == "" {
 		add(`missing required field "name"`)
-	} else if !isValidWorkflowIdent(wf.Name) {
+	} else if ValidateIdentifier(wf.Name) != nil {
 		add("invalid workflow name %q: must match %s", wf.Name, workflowIdentPattern)
 	}
 	if strings.TrimSpace(wf.Description) == "" {
@@ -454,7 +457,7 @@ func validateSlotBindings(wf WorkflowSpec, roleNames map[string]bool, add func(s
 	}
 	sort.Strings(slots)
 	for _, slot := range slots {
-		if !isValidWorkflowIdent(slot) {
+		if ValidateIdentifier(slot) != nil {
 			add("invalid slot identifier %q: must match %s", slot, workflowIdentPattern)
 		}
 		switch role := wf.Slots[slot]; {

@@ -55,17 +55,20 @@ func parseSpawnFlags(prog string, args []string, stderr io.Writer) (spawnOptions
 	fs.BoolVar(&opts.req.Wait, "wait", false, "wait for initial task completion")
 	fs.BoolVar(&opts.req.DryRun, "dry-run", false, "print planned commands without executing")
 	fs.BoolVar(&opts.asJSON, "json", false, "output JSON")
-	fs.StringVar(&opts.req.RunID, "run", "", "run ID to record (enables --wi, --ref, --parent-run, --mode)")
-	fs.StringVar(&opts.req.WorkItemID, "wi", "", "work item ID within the run (requires --run)")
-	fs.StringVar(&opts.req.Ref, "ref", "", "opaque external reference such as a ticket key (requires --run)")
-	fs.StringVar(&opts.req.ParentRun, "parent-run", "", "parent run ID for lineage (requires --run)")
-	fs.StringVar(&opts.req.Mode, "mode", "", "execution mode metadata: fleet or swarm (requires --run)")
+	fs.StringVar(&opts.req.RunID, "run", "", "run ID to record (enables --wi, --ref, --parent-run, --mode; auto-generated when --workflow is given without --run)")
+	fs.StringVar(&opts.req.WorkItemID, "wi", "", "work item ID within the run (requires --run or --workflow)")
+	fs.StringVar(&opts.req.Ref, "ref", "", "opaque external reference such as a ticket key (requires --run or --workflow)")
+	fs.StringVar(&opts.req.ParentRun, "parent-run", "", "parent run ID for lineage (requires --run or --workflow)")
+	fs.StringVar(&opts.req.Mode, "mode", "", "execution mode metadata: fleet or swarm (requires --run or --workflow; defaults to the workflow's default_mode)")
+	fs.StringVar(&opts.req.Workflow, "workflow", "", "workflow name: resolves the slot-bound role, injects workflow context into the prompt, and activates run identity")
+	fs.StringVar(&opts.req.Slot, "slot", "", "workflow slot identifier (requires --workflow)")
 	var target, tab, tabLabel, direction string
 	fs.StringVar(&target, "target", "pane", "placement target: pane (split current pane) or tab (create new tab)")
 	fs.StringVar(&tab, "tab", "", "existing tab ID or exact label in current workspace to split")
 	fs.StringVar(&tabLabel, "tab-label", "", "display label for new tab (requires --target tab)")
 	fs.StringVar(&direction, "direction", "right", "split direction: right or down")
 	fs.StringVar(&opts.rolesDir, "roles-dir", "", "override role directory")
+	fs.StringVar(&opts.req.WorkflowsDir, "workflows-dir", "", "override workflow directory (skips PADDOCK_WORKFLOWS_DIR and project/global merge)")
 	fs.StringVar(&opts.req.StateFile, "state-file", paddock.DefaultStatePath(), "path to state.json")
 	if err := fs.Parse(args); err != nil {
 		return spawnOptions{}, err
@@ -92,8 +95,8 @@ func parseSpawnFlags(prog string, args []string, stderr io.Writer) (spawnOptions
 			opts.req.ModeSet = true
 		}
 	})
-	if opts.req.Role == "" {
-		fmt.Fprintf(stderr, "%s spawn: --role is required\n", prog)
+	if opts.req.Role == "" && opts.req.Workflow == "" {
+		fmt.Fprintf(stderr, "%s spawn: --role is required (or pass --workflow with --role/--slot)\n", prog)
 		return spawnOptions{}, flag.ErrHelp
 	}
 	opts.req.ExtraArgs = fs.Args()
@@ -147,6 +150,12 @@ func spawnIdentityText(res paddock.SpawnResult) string {
 	}
 	if res.Mode != "" {
 		fmt.Fprintf(&b, " mode=%s", res.Mode)
+	}
+	if res.Workflow != "" {
+		fmt.Fprintf(&b, " workflow=%s", res.Workflow)
+	}
+	if res.Slot != "" {
+		fmt.Fprintf(&b, " slot=%s", res.Slot)
 	}
 	return b.String()
 }

@@ -10,8 +10,7 @@ import (
 )
 
 // paddockIdentRe is the shared identifier syntax for run, work item, attempt,
-// workflow, and slot names. Named distinctly from workflows.go's helper so
-// both can coexist in this package.
+// workflow, and slot names.
 var paddockIdentRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
 // ValidateIdentifier reports whether s is a valid paddock identifier.
@@ -96,6 +95,12 @@ func validateRef(ref string) error {
 		}
 	}
 	return nil
+}
+
+// GenerateRunID returns a collision-safe run ID of the form
+// run-<unix-hex>-<rand-hex>.
+func GenerateRunID() (string, error) {
+	return newPaddockID("run")
 }
 
 // generateAttemptID returns a collision-safe attempt ID of the form

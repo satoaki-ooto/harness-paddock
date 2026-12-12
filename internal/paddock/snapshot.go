@@ -98,10 +98,11 @@ type Entry struct {
 	SessionID        string `json:"session_id,omitempty"`
 	Role             string `json:"role,omitempty"`
 	Purpose          string `json:"purpose,omitempty"`
-	// runID is the recorded run identity, exposed only when the entry's
-	// terminal_id anchor verifies against the live pane. Internal to
-	// BuildEntries/FilterEntries; never serialized.
-	runID string
+	// runID and workflow are the recorded identity fields, exposed only when
+	// the entry's terminal_id anchor verifies against the live pane. Internal
+	// to BuildEntries/FilterEntries; never serialized.
+	runID    string
+	workflow string
 }
 
 type Filter struct {
@@ -110,6 +111,7 @@ type Filter struct {
 	Role       string
 	Kind       string
 	RunID      string
+	Workflow   string
 	AgentsOnly bool
 }
 
@@ -174,6 +176,9 @@ func matchesFilter(e Entry, f Filter) bool {
 		return false
 	}
 	if f.RunID != "" && e.runID != f.RunID {
+		return false
+	}
+	if f.Workflow != "" && e.workflow != f.Workflow {
 		return false
 	}
 	return true
@@ -254,6 +259,7 @@ func applyRole(e *Entry, st State, liveTerminalID string) {
 		e.Role = meta.Role
 		e.Purpose = meta.Purpose
 		e.runID = verifiedRunID(meta, liveTerminalID)
+		e.workflow = verifiedWorkflow(meta, liveTerminalID)
 		return
 	}
 	if e.AgentName != "" {
@@ -261,16 +267,33 @@ func applyRole(e *Entry, st State, liveTerminalID string) {
 			e.Role = meta.Role
 			e.Purpose = meta.Purpose
 			e.runID = verifiedRunID(meta, liveTerminalID)
+			e.workflow = verifiedWorkflow(meta, liveTerminalID)
 		}
 	}
+}
+
+// terminalAnchorVerified reports whether the recorded terminal_id anchor is
+// present and matches the live pane's terminal_id.
+func terminalAnchorVerified(meta RoleMeta, liveTerminalID string) bool {
+	return meta.TerminalID != "" && meta.TerminalID == liveTerminalID
 }
 
 // verifiedRunID returns meta.RunID only when the recorded terminal_id anchor
 // is present and matches the live pane's terminal_id; mismatched, missing, or
 // empty anchors yield "" so --run filtering excludes the stale entry.
 func verifiedRunID(meta RoleMeta, liveTerminalID string) string {
-	if meta.RunID == "" || meta.TerminalID == "" || meta.TerminalID != liveTerminalID {
+	if meta.RunID == "" || !terminalAnchorVerified(meta, liveTerminalID) {
 		return ""
 	}
 	return meta.RunID
+}
+
+// verifiedWorkflow returns meta.Workflow only when the recorded terminal_id
+// anchor is present and matches the live pane's terminal_id, so --workflow
+// filtering excludes stale entries the same way --run does.
+func verifiedWorkflow(meta RoleMeta, liveTerminalID string) string {
+	if meta.Workflow == "" || !terminalAnchorVerified(meta, liveTerminalID) {
+		return ""
+	}
+	return meta.Workflow
 }

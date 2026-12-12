@@ -48,6 +48,46 @@ func TestMakeAgentNameAndShellJoin(t *testing.T) {
 	}
 }
 
+func TestComposeWorkflowPrompt(t *testing.T) {
+	tests := []struct {
+		name  string
+		instr string
+		wfCtx string
+		task  string
+		want  string
+	}{
+		{"all sections in role-workflow-task order", "ROLE", "WF", "TASK", "ROLE\n\n---\n\nWF\n\n---\n\nTASK"},
+		{"no task delivers role and workflow", "ROLE", "WF", "", "ROLE\n\n---\n\nWF"},
+		{"no instructions keeps workflow and task", "", "WF", "TASK", "WF\n\n---\n\nTASK"},
+		{"workflow only", "", "WF", "", "WF"},
+		{"empty context with task matches ComposePrompt", "ROLE", "", "TASK", ComposePrompt("ROLE", "TASK")},
+		{"empty context instructions only", "ROLE", "", "", "ROLE"},
+		{"empty context task only", "", "", "TASK", "TASK"},
+		{"empty context both empty", "", "", "", ""},
+		{"whitespace context is skipped", "ROLE", "  \n\t ", "TASK", "ROLE\n\n---\n\nTASK"},
+		{"sections are trimmed", "  ROLE  ", " WF ", " TASK ", "ROLE\n\n---\n\nWF\n\n---\n\nTASK"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ComposeWorkflowPrompt(tt.instr, tt.wfCtx, tt.task); got != tt.want {
+				t.Fatalf("ComposeWorkflowPrompt(%q, %q, %q) = %q, want %q", tt.instr, tt.wfCtx, tt.task, got, tt.want)
+			}
+		})
+	}
+
+	// Byte-identical guarantee: empty workflow context must reproduce
+	// ComposePrompt for every instructions/task combination.
+	for _, instr := range []string{"", "ROLE", "  ROLE  "} {
+		for _, task := range []string{"", "TASK", "  TASK  "} {
+			got := ComposeWorkflowPrompt(instr, "", task)
+			want := ComposePrompt(instr, task)
+			if got != want {
+				t.Fatalf("ComposeWorkflowPrompt(%q, \"\", %q) = %q, want ComposePrompt = %q", instr, task, got, want)
+			}
+		}
+	}
+}
+
 func TestValidateExtraArgsReservedFlags(t *testing.T) {
 	for kind, p := range agentProfiles {
 		t.Run(kind, func(t *testing.T) {
