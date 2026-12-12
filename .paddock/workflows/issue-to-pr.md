@@ -1,0 +1,75 @@
++++
+name = "issue-to-pr"
+description = "Track B end-to-end workflow: Issue -> OpenSpec Change -> parallel WI implementation -> PR, with role-slot bindings for the team-development role topology"
+default_mode = "fleet"
+slot_planner = "planner"
+slot_tech_lead = "tech-lead"
+slot_researcher = "researcher"
+slot_coder = "coder"
+slot_reviewer = "reviewer"
+slot_coordinator = "coordinator"
++++
+
+# issue-to-pr — Commander Overview
+
+End-to-end `Issue -> OpenSpec Change -> parallel implementation -> PR` workflow (Track B of `docs/workflow/team-development.md`). Traceability is 1:1: **1 Issue = 1 OpenSpec Change = 1 PR**. Spawn roles with `pdk spawn --workflow issue-to-pr --slot <slot>`; each agent receives this overview plus only its own `## for: <slot>` section. A spawn without `--run` auto-generates a new `run_id`, so the Commander captures the `run_id` reported by the first spawn for Issue #N and passes `--run <run_id>` on every later spawn for that Issue, keeping all of its roles visible under one `pdk list --run <run_id>`.
+
+## Stages
+
+1. **B0 — Commander (root repo, base branch)**: Read Issue #N and its Design Doc, verify an observable `Done when` exists (stop and return to the human/Issue if missing), and create the base branch.
+2. **B1 — planner**: Author `openspec/changes/<N>-<slug>/` (`proposal.md`, `specs/<cap>/spec.md` with WHEN/THEN scenarios, `tasks.md` where every task carries a runnable `検証:` line). `tech-lead` locks `design.md` (`Inherited decisions`, `Decisions`, `Risks / Trade-offs`, `Escalation`) and disjoint WI file boundaries when contracts or parallel splits are needed; `researcher` answers one factual question per `/ask` session. `reviewer` gates `openspec validate --strict`, Done-when ↔ Scenario coverage, Escalations, and WI split safety. On PASS, commit the artifacts on the base branch, then close planner and proceed without extra approval.
+3. **B2 — parallel implementation**: Create per-WI worktrees branched from the committed spec commit. Each `coder` implements one WI, runs the task's `検証:` plus `mise run ci`, and makes a clean local commit — never editing `tasks.md`. Each WI gets a mandatory read-only `reviewer` PASS before integration; FAIL or accepted nits loop back to the coder and re-review.
+4. **B2-Integrate**: The base-branch Commander or a dedicated integration `coder` (never a per-WI coder) integrates WI commits into the base-branch worktree (ff / cherry-pick / merge), marks `tasks.md` `[x]`, verifies every Done-when item and `mise run ci`, runs `openspec archive <name> -y` as a separate `chore(openspec): archive <name>` commit, and passes the mandatory final `reviewer` gate over `main..HEAD` (code + Done-when evidence + archive commit + `openspec/specs/` diff); the integration `coder` also wires cross-WI seams and E2E when needed.
+5. **B3 — coordinator**: `/pr-create` — verify preconditions (`all_done`, no open Escalation, archive commit present), `git push`, `gh pr create` (`Closes #N`, `Change`, `Verification`, `Archive`), watch CI and AI bot reviews (e.g., Devin Review, Kilo Code Review), triage every thread, and merge only when authorized and fully settled.
+
+## Guardrails (all slots)
+
+- No `Done when`, no proposal; an Issue too large for one Change goes back to the Design Doc `Stages` to be split — never split it inside the Issue.
+- Commit OpenSpec artifacts on the base branch before branching WI worktrees so every coder starts from the same locked spec.
+- No unreviewed commit leaves a worktree: every commit needs a `reviewer` PASS before integration or push.
+- Halt on an unresolved `Escalation` (Design Doc `Revisit trigger` hit) and escalate to the human before proceeding.
+- Archive inside the PR before the final reviewer PASS, as its own `chore(openspec): archive <name>` commit.
+- Never auto-approve `blocked` prompts — surface the visible screen and wait for explicit human approval.
+- `git push` beyond the workflow flow, `gh pr merge`, `wt remove`, and cleanup run only with explicit human authorization.
+
+## for: planner
+
+- Track B1 scope only: turn Issue #N's intent (`Goal`, `Why now`, `Done when`, `Out of scope`) into `openspec/changes/<N>-<slug>/` — `proposal.md`, `specs/<cap>/spec.md` (WHEN/THEN scenarios), and `tasks.md` (every task ends with a runnable `検証:` line).
+- Keep Issues intent-only: implementation scope, file lists, and internal design belong in `proposal.md` `Impact` and `design.md`, not in the Issue or OpenSpec artifacts' prose.
+- Read-only except writing the approved change directory; task-scoped lifecycle — close when the artifacts pass review.
+- Surface ambiguous or conflicting requirements as open questions with concrete options; do not guess.
+
+## for: tech_lead
+
+- Phase-scoped lifecycle: keep alive across Track B1–B3 as needed to avoid cold restarts.
+- Read-only: author and lock `design.md` (`Inherited decisions`, `Decisions`, `Risks / Trade-offs`, `Escalation`), lock API/error/file-boundary contracts for parallel WIs, and resolve PR/bot escalations with evidence.
+- Delegate single factual questions to `researcher` (`/ask`, 1 question = 1 session) and keep verdicts `CONFIRMED / WRONG / PARTIAL`.
+- On a Design Doc `Revisit trigger` hit, record it under `Escalation` and stop — implementation must not proceed until the human reopens the Design Doc `Key decisions`.
+
+## for: researcher
+
+- Ephemeral lifecycle: exactly 1 question = 1 session via `/ask`, then close immediately.
+- Read-only verification of codebase facts and primary sources; report `CONFIRMED / WRONG / PARTIAL` with evidence (file:line or citation).
+- No file edits, no orchestration decisions, no messages back to the Commander — return conclusions concisely.
+
+## for: coder
+
+- Worktree-scoped lifecycle: one WI (or one review fix) per dedicated worktree; keep alive until the WI passes review and is integrated.
+- Implement, run the task's `検証:` plus `mise run ci`, and create a clean local `git commit`; report commit SHA, diff summary, and test results when finished.
+- During parallel WIs never edit `tasks.md` — checkbox updates happen once during B2 integration on the base branch — and stay inside the assigned WI file boundaries.
+- No `git push`, `gh pr`, merge, or worktree removal; the coordinator owns delivery.
+- Every fix commit re-enters the mandatory reviewer gate; keep `openspec/specs/` in sync when a fix changes spec'd behavior.
+
+## for: reviewer
+
+- Gate-scoped lifecycle: close after PASS; strictly read-only — no git/PR mutations.
+- Review OpenSpec artifacts before they are committed (`openspec validate --strict`, Done-when ↔ Scenario coverage, Escalations, WI file-boundary safety), each WI diff, fix commits, and the final integrated + archive commits; bind the pre-commit artifact verdict to the base-branch HEAD SHA plus the reviewed uncommitted `openspec/changes/<N>-<slug>/` diff, and every other verdict to the commit SHA reviewed.
+- Emit PASS / FAIL with findings; FAIL verdicts and accepted nits loop back to the responsible role and are re-reviewed after fixes.
+
+## for: coordinator
+
+- PR-scoped lifecycle: keep alive from push through merge; delivery via `/pr-create` only — verify preconditions (`all_done`, no open Escalation, archive commit present), `git push`, `gh pr create` (`Closes #N`, `Change`, `Verification`, `Archive`).
+- Watch CI and all AI bot reviews (e.g., Devin Review, Kilo Code Review); verify every bot claim against source code, `openspec/specs/`, and the Design Doc before acting — reply with evidence and resolve false positives.
+- Triage: simple bug → coder fix in a dedicated worktree branched from the current PR-branch HEAD + `mise run ci` + local commit; after reviewer PASS, the Commander fast-forwards the PR branch to that exact reviewed SHA (`git merge --ff-only <sha>`) before the coordinator pushes — if fast-forward is impossible, the coder rebases onto the PR-branch HEAD and the new SHA is re-reviewed; tech/spec question → tech-lead decision; spec change → update `openspec/specs/` inside the fix commit.
+- Every fix commit gets a mandatory reviewer re-review PASS before the next push.
+- Never merge until ALL CI checks AND all AI bot reviews have settled and 0 unresolved review threads remain; merge only with explicit human authorization.

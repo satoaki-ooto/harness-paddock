@@ -4,6 +4,8 @@ Standard end-to-end multi-agent role topology and workflow for `harness-paddock`
 
 See [docs/ROADMAP.md](../ROADMAP.md) for upcoming tooling improvements (`paddock-check`, placement primitives, naming conventions, enforced review gates, declarative launch layouts, `pdk workflow`, and project-scoped memory).
 
+The machine-readable per-slot orchestration rules for Track B are distilled in [`.paddock/workflows/issue-to-pr.md`](../../.paddock/workflows/issue-to-pr.md) (spawn via `pdk spawn --workflow issue-to-pr --slot <slot>`); this document remains the human-oriented overview and source of truth.
+
 ## End-to-End Lifecycle (`Design Doc -> Issue -> OpenSpec Change -> Impl & PR`)
 
 A single thread of **verifiable completion** flows downward across all artifacts:
@@ -140,7 +142,7 @@ flowchart TD
     ReRev -- "PASS" --> CoordPush["coordinator: git push & re-watch CI/bots"]
     CoordPush --> BotCheck
 
-    BotCheck -- "All CI/bots green & threads resolved" --> MergeAuth{"Merge authorized?"}
+    BotCheck -- "All CI checks green AND all AI bot reviews settled<br/>with 0 unresolved threads" --> MergeAuth{"Merge authorized?"}
     MergeAuth -- "Escalate to worktree-lead / Human" --> MergeAuth
     MergeAuth -- "Yes" --> Merge["coordinator: gh pr merge (Closes #N + updates specs)"]
     Merge --> Cleanup["Stage B3-Cleanup: worktree-lead (root repo) — Record Workflow follow-up / deferred nits on downstream Issues, pdk close agents, wt remove -D (when authorized), git pull --ff-only"]
@@ -213,6 +215,7 @@ sequenceDiagram
 | **Dedicated tabs for non-coding roles** | Use `herdr tab create` for `planner`, `tech-lead`, `researcher`, `reviewer`, and `coordinator` so panes stay readable until `pdk spawn --target tab` (`v0.3.0`) is implemented. |
 | **Never auto-approve `blocked` prompts** | Surface the visible screen (`herdr agent read --source visible`) to the human and wait for explicit approval. |
 | **Explicit authorization for merge & cleanup** | `coordinator` only runs `gh pr merge` when authorized (using the merge strategy approved by the human); `worktree-lead` only runs `wt remove` when requested. |
+| **Merge gate: everything settled, 0 unresolved threads** | `coordinator` never merges until ALL CI checks AND all AI bot reviews (e.g., Devin Review, Kilo Code Review) have settled and 0 unresolved review threads remain on the PR — late bot findings must not land after the gate closed. |
 | **Verify bot claims before coding** | `coordinator` (Sonnet) must check bot comments against source code, `openspec/specs/`, and Design Docs to filter false positives before delegating to `coder`. |
 
 ## Retrospective Notes (`v0.2.0` -> `v0.3.0` -> OpenSpec Integration)
