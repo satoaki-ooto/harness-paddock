@@ -168,8 +168,16 @@ func resolveWorkflowBinding(req SpawnRequest) (workflowBinding, error) {
 	if err != nil {
 		return workflowBinding{}, err
 	}
-	if wf.DefaultMode != "fleet" && wf.DefaultMode != "swarm" {
-		return workflowBinding{}, fmt.Errorf("workflow %q has invalid default_mode %q: must be \"fleet\" or \"swarm\"", wf.Name, wf.DefaultMode)
+	roles, err := LoadRoleSpecsFromSources(req.RoleSources)
+	if err != nil {
+		return workflowBinding{}, err
+	}
+	if issues := ValidateWorkflow(wf, roles); len(issues) > 0 {
+		msgs := make([]string, 0, len(issues))
+		for _, issue := range issues {
+			msgs = append(msgs, issue.Message)
+		}
+		return workflowBinding{}, fmt.Errorf("workflow %q is invalid: %s", wf.Name, strings.Join(msgs, "; "))
 	}
 	b := workflowBinding{name: wf.Name, mode: wf.DefaultMode}
 	switch {

@@ -224,7 +224,7 @@ func parseWorkflowMarkdown(src, path, scope string) (WorkflowSpec, error) {
 }
 
 // parseWorkflowTOML mirrors parseRoleTOML but validates keys with
-// isWorkflowKey: slot identifiers allow '.' (see workflowIdentPattern),
+// isWorkflowKey: slot identifiers allow '.' (see paddockIdentPattern),
 // which roles.go's isBareKey rejects, so dotted slot keys like
 // slot_review.api need this parallel parser. Values, arrays, comments, and
 // error shapes are shared with the role parser via parseTOMLValue.
@@ -400,8 +400,6 @@ func WorkflowDisplayName(wf WorkflowSpec) string {
 	return strings.TrimSuffix(filepath.Base(wf.Path), ".md")
 }
 
-const workflowIdentPattern = `^[a-z0-9][a-z0-9._-]{0,63}$`
-
 func ValidateWorkflow(wf WorkflowSpec, roles []RoleSpec) []WorkflowIssue {
 	return validateWorkflow(wf, roleNameSet(roles))
 }
@@ -435,7 +433,7 @@ func validateWorkflow(wf WorkflowSpec, roleNames map[string]bool) []WorkflowIssu
 	if wf.Name == "" {
 		add(`missing required field "name"`)
 	} else if ValidateIdentifier(wf.Name) != nil {
-		add("invalid workflow name %q: must match %s", wf.Name, workflowIdentPattern)
+		add("invalid workflow name %q: must match %s", wf.Name, paddockIdentPattern)
 	}
 	if strings.TrimSpace(wf.Description) == "" {
 		add(`missing required field "description"`)
@@ -458,7 +456,7 @@ func validateSlotBindings(wf WorkflowSpec, roleNames map[string]bool, add func(s
 	sort.Strings(slots)
 	for _, slot := range slots {
 		if ValidateIdentifier(slot) != nil {
-			add("invalid slot identifier %q: must match %s", slot, workflowIdentPattern)
+			add("invalid slot identifier %q: must match %s", slot, paddockIdentPattern)
 		}
 		switch role := wf.Slots[slot]; {
 		case role == "":

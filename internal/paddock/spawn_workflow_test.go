@@ -321,6 +321,23 @@ slot_reviewer = "reviewer"`, `# Bad
 
 Shared bad guidance.
 `),
+		"badfor.md": workflowDoc(`name = "badfor"
+description = "undeclared for heading"
+slot_reviewer = "reviewer"`, `# BadFor
+
+Shared badfor guidance.
+
+## for: reviewer
+Reviewer guidance.
+
+## for: ghost
+Ghost guidance.
+`),
+		"nodesc.md": workflowDoc(`name = "nodesc"
+slot_reviewer = "reviewer"`, `# NoDesc
+
+Shared nodesc guidance.
+`),
 	})
 
 	tests := []struct {
@@ -333,8 +350,10 @@ Shared bad guidance.
 		{"role and slot disagree", func(r *SpawnRequest) { r.Workflow = "flow"; r.Role = "coder"; r.Slot = "reviewer" }, "does not match"},
 		{"unknown workflow", func(r *SpawnRequest) { r.Workflow = "ghost"; r.Slot = "reviewer" }, "not found"},
 		{"undeclared slot", func(r *SpawnRequest) { r.Workflow = "flow"; r.Slot = "ghost" }, "does not declare slot"},
-		{"missing bound role", func(r *SpawnRequest) { r.Workflow = "ghostflow"; r.Slot = "x" }, `role "ghostrole" not found`},
+		{"missing bound role", func(r *SpawnRequest) { r.Workflow = "ghostflow"; r.Slot = "x" }, `unknown role "ghostrole"`},
 		{"invalid default_mode", func(r *SpawnRequest) { r.Workflow = "badmode"; r.Role = "reviewer" }, "default_mode"},
+		{"undeclared for slot", func(r *SpawnRequest) { r.Workflow = "badfor"; r.Role = "reviewer" }, `undeclared slot "ghost"`},
+		{"missing description", func(r *SpawnRequest) { r.Workflow = "nodesc"; r.Role = "reviewer" }, `missing required field "description"`},
 		{"non-native kind with workflow context", func(r *SpawnRequest) {
 			r.Workflow = "flow"
 			r.Role = "worker" // resolves 0 slots -> shared context on a pig role
@@ -638,4 +657,78 @@ func TestSpawnWorkflowNonWorkflowSpawnClearsFields(t *testing.T) {
 	if meta != (RoleMeta{Role: "coder", Purpose: "plain spawn"}) {
 		t.Fatalf("stale workflow/identity fields must be cleared, got %+v", meta)
 	}
+}
+
+// A --workflow spawn without --run auto-generates run_id, so the live path
+// must capture the terminal_id anchor before launchAgent and fail closed --
+// no agent start, no prompt, no state.json -- when the anchor cannot be
+// verified.
+func TestSpawnWorkflowLiveFailsClosedWithoutTerminalAnchor(t *testing.T) {
+	t.Setenv("HERDR_ENV", "1")
+	paneID := "w1:p9"
+	wfDir := writeSpawnWorkflows(t, map[string]string{"flow.md": spawnWorkflowDoc})
+
+	setup := func(t *testing.T, snap Snapshot, snapErr error) *[]string {
+		t.Helper()
+		var calls []string
+		stubRunCmd(t, func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			calls = append(calls, name+" "+strings.Join(args, " "))
+			if len(args) >= 2 && args[0] == "pane" && args[1] == "split" {
+				return []byte(fmt.Sprintf(`{"result":{"pane":{"workspace_id":"w1","tab_id":"t1","pane_id":%q}}}`, paneID)), nil
+			}
+			return []byte(`{}`), nil
+		})
+		orig := fetchSnapshot
+		fetchSnapshot = func(context.Context) (Snapshot, error) {
+			if snapErr != nil {
+				return Snapshot{}, snapErr
+			}
+			return snap, nil
+		}
+		t.Cleanup(func() { fetchSnapshot = orig })
+		return &calls
+	}
+
+	newReq := func(t *testing.T) SpawnRequest {
+		t.Helper()
+		req := spawnWorkflowRequest(t, wfDir)
+		req.DryRun = false
+		req.Workflow = "flow"
+		req.Slot = "reviewer"
+		req.StateFile = filepath.Join(t.TempDir(), "state.json")
+		return req
+	}
+
+	assertFailClosed := func(t *testing.T, req SpawnRequest, err error, calls *[]string, wantErr string) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("expected fail-closed error, got nil")
+		}
+		if !strings.Contains(err.Error(), wantErr) {
+			t.Fatalf("error %q does not contain %q", err, wantErr)
+		}
+		for _, c := range *calls {
+			if strings.Contains(c, "agent start") || strings.Contains(c, "agent prompt") {
+				t.Fatalf("agent must not launch without terminal anchor, calls: %q", *calls)
+			}
+		}
+		if _, statErr := os.Stat(req.StateFile); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("state.json must not be created when anchor capture fails (stat err = %v)", statErr)
+		}
+	}
+
+	t.Run("snapshot lookup failure", func(t *testing.T) {
+		calls := setup(t, Snapshot{}, errors.New("snapshot unavailable"))
+		req := newReq(t)
+		_, err := Spawn(context.Background(), req)
+		assertFailClosed(t, req, err, calls, "terminal_id")
+	})
+
+	t.Run("empty terminal_id", func(t *testing.T) {
+		snap := Snapshot{Panes: []Pane{{PaneID: paneID, WorkspaceID: "w1", TabID: "t1"}}}
+		calls := setup(t, snap, nil)
+		req := newReq(t)
+		_, err := Spawn(context.Background(), req)
+		assertFailClosed(t, req, err, calls, "empty terminal_id")
+	})
 }
