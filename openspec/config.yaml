@@ -1,0 +1,7 @@
+schema: issue-driven
+
+# Project context
+context: |
+  One GitHub Issue maps to one change. Name every change `<issue-number>-<slug>`.
+  The Issue owns Goal / Why now / Done when; long-lived design decisions live in
+  docs/design/*.md. Changes only reference them.
