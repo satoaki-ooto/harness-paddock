@@ -116,6 +116,27 @@ func TestValidateIdentityNoRunNoIdentity(t *testing.T) {
 	}
 }
 
+func TestGenerateRunIDFormat(t *testing.T) {
+	re := regexp.MustCompile(`^run-[0-9a-f]+-[0-9a-f]{8}$`)
+	seen := map[string]bool{}
+	for i := 0; i < 100; i++ {
+		id, err := GenerateRunID()
+		if err != nil {
+			t.Fatalf("GenerateRunID failed: %v", err)
+		}
+		if !re.MatchString(id) {
+			t.Fatalf("run_id %q does not match run-<unix-hex>-<rand-hex>", id)
+		}
+		if err := ValidateIdentifier(id); err != nil {
+			t.Fatalf("run_id %q fails identifier syntax: %v", id, err)
+		}
+		if seen[id] {
+			t.Fatalf("duplicate run_id %q", id)
+		}
+		seen[id] = true
+	}
+}
+
 func TestGenerateAttemptIDFormat(t *testing.T) {
 	re := regexp.MustCompile(`^att-[0-9a-f]+-[0-9a-f]{8}$`)
 	seen := map[string]bool{}

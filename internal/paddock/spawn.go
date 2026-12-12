@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -40,6 +41,11 @@ type SpawnRequest struct {
 	Ref         string
 	ParentRun   string
 	Mode        string
+	Workflow    string
+	Slot        string
+	// WorkflowsDir overrides workflow definition discovery for --workflow
+	// (skips PADDOCK_WORKFLOWS_DIR and project/global sources).
+	WorkflowsDir string
 	// The *Set flags record that the corresponding CLI flag was explicitly
 	// provided, so explicitly empty values (e.g. --ref "") fail fast instead
 	// of reading as unset. Only the CLI layer sets them.
@@ -48,6 +54,8 @@ type SpawnRequest struct {
 	RefSet       bool
 	ParentRunSet bool
 	ModeSet      bool
+	WorkflowSet  bool
+	SlotSet      bool
 	// From HERDR_WORKSPACE_ID; not a targeting override.
 	CallerWorkspaceID string
 }
@@ -73,6 +81,8 @@ type SpawnResult struct {
 	ParentRun       string     `json:"parent_run,omitempty"`
 	Ref             string     `json:"ref,omitempty"`
 	Mode            string     `json:"mode,omitempty"`
+	Workflow        string     `json:"workflow,omitempty"`
+	Slot            string     `json:"slot,omitempty"`
 }
 
 type resolvedSpawn struct {
@@ -82,6 +92,7 @@ type resolvedSpawn struct {
 	effort    string
 	agentArgs []string
 	placement placementPlan
+	workflow  workflowBinding
 }
 
 type paneTarget struct {
@@ -93,11 +104,26 @@ type paneTarget struct {
 }
 
 func Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, error) {
-	identity, err := resolveIdentity(req)
+	resolved, err := resolveSpawnConfig(req)
 	if err != nil {
 		return SpawnResult{}, err
 	}
-	resolved, err := resolveSpawnConfig(req)
+	// A resolved --workflow counts as an active run: auto-generate run_id
+	// when --run was omitted and inherit default_mode when --mode was unset,
+	// before identity validation generates the attempt ID.
+	if resolved.workflow.name != "" {
+		if req.RunID == "" && !req.RunSet {
+			runID, err := GenerateRunID()
+			if err != nil {
+				return SpawnResult{}, err
+			}
+			req.RunID = runID
+		}
+		if req.Mode == "" && !req.ModeSet {
+			req.Mode = resolved.workflow.mode
+		}
+	}
+	identity, err := resolveIdentity(req)
 	if err != nil {
 		return SpawnResult{}, err
 	}
@@ -110,12 +136,111 @@ func Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, error) {
 	return executeSpawn(ctx, req, resolved, identity)
 }
 
+// workflowBinding is the resolved --workflow/--slot/--role combination for a
+// spawn. The zero value means no workflow was requested.
+type workflowBinding struct {
+	name    string // resolved workflow name
+	slot    string // selected slot; "" when the role matched no slot (shared-only)
+	role    string // role bound through the slot; "" keeps req.Role
+	context string // shared + slot workflow text injected into the prompt
+	mode    string // workflow default_mode, inherited when --mode is unset
+}
+
+// workflowSourcesFor resolves workflow definition sources for a spawn:
+// --workflows-dir wins, then PADDOCK_WORKFLOWS_DIR and project/global
+// discovery via DefaultWorkflowSources.
+func workflowSourcesFor(req SpawnRequest) []WorkflowSource {
+	if req.WorkflowsDir != "" {
+		return []WorkflowSource{{Dir: req.WorkflowsDir, Scope: "custom", Explicit: true}}
+	}
+	return DefaultWorkflowSources(req.CWD)
+}
+
+// resolveWorkflowBinding resolves --workflow/--slot/--role into a concrete
+// role, slot, and prompt context. It performs no I/O beyond reading workflow
+// definitions and fails fast on invalid or ambiguous combinations.
+func resolveWorkflowBinding(req SpawnRequest) (workflowBinding, error) {
+	if req.WorkflowSet && req.Workflow == "" {
+		return workflowBinding{}, errors.New("--workflow must not be empty")
+	}
+	if req.SlotSet && req.Slot == "" {
+		return workflowBinding{}, errors.New("--slot must not be empty")
+	}
+	if req.Workflow == "" {
+		if req.Slot != "" {
+			return workflowBinding{}, errors.New("--slot requires --workflow")
+		}
+		return workflowBinding{}, nil
+	}
+	wf, err := GetWorkflowSpecFromSources(workflowSourcesFor(req), req.Workflow)
+	if err != nil {
+		return workflowBinding{}, err
+	}
+	roles, err := LoadRoleSpecsFromSources(req.RoleSources)
+	if err != nil {
+		return workflowBinding{}, err
+	}
+	if issues := ValidateWorkflow(wf, roles); len(issues) > 0 {
+		msgs := make([]string, 0, len(issues))
+		for _, issue := range issues {
+			msgs = append(msgs, issue.Message)
+		}
+		return workflowBinding{}, fmt.Errorf("workflow %q is invalid: %s", wf.Name, strings.Join(msgs, "; "))
+	}
+	b := workflowBinding{name: wf.Name, mode: wf.DefaultMode}
+	switch {
+	case req.Slot != "":
+		role, content, err := WorkflowSlotContent(wf, req.Slot)
+		if err != nil {
+			return workflowBinding{}, err
+		}
+		if req.Role != "" && req.Role != role {
+			return workflowBinding{}, fmt.Errorf("--role %q does not match workflow %q slot %q (bound to %q)", req.Role, wf.Name, req.Slot, role)
+		}
+		b.slot, b.role, b.context = req.Slot, role, content
+	case req.Role != "":
+		matches := slotsBindingRole(wf, req.Role)
+		switch len(matches) {
+		case 0:
+			b.context = WorkflowSharedContent(wf)
+		case 1:
+			role, content, err := WorkflowSlotContent(wf, matches[0])
+			if err != nil {
+				return workflowBinding{}, err
+			}
+			b.slot, b.role, b.context = matches[0], role, content
+		default:
+			return workflowBinding{}, fmt.Errorf("workflow %q binds role %q to multiple slots (%s); pass --slot to disambiguate", wf.Name, req.Role, strings.Join(matches, ", "))
+		}
+	default:
+		return workflowBinding{}, fmt.Errorf("--workflow %q requires --role or --slot", wf.Name)
+	}
+	return b, nil
+}
+
+// slotsBindingRole returns the sorted slot names whose binding resolves to
+// role.
+func slotsBindingRole(wf WorkflowSpec, role string) []string {
+	var out []string
+	for slot, bound := range wf.Slots {
+		if bound == role {
+			out = append(out, slot)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 func resolveSpawnConfig(req SpawnRequest) (resolvedSpawn, error) {
 	placement, err := resolvePlacement(req)
 	if err != nil {
 		return resolvedSpawn{}, err
 	}
-	spec, err := GetRoleSpecFromSources(req.RoleSources, req.Role)
+	binding, err := resolveWorkflowBinding(req)
+	if err != nil {
+		return resolvedSpawn{}, err
+	}
+	spec, err := GetRoleSpecFromSources(req.RoleSources, firstNonEmpty(binding.role, req.Role))
 	if err != nil {
 		return resolvedSpawn{}, err
 	}
@@ -130,6 +255,9 @@ func resolveSpawnConfig(req SpawnRequest) (resolvedSpawn, error) {
 	if err != nil {
 		return resolvedSpawn{}, err
 	}
+	if binding.context != "" && !profile.HerdrNative {
+		return resolvedSpawn{}, fmt.Errorf("--workflow %q resolved non-empty workflow context, which agent kind %q cannot receive (workflow prompts require a Herdr-native kind)", binding.name, profile.Kind)
+	}
 	if err := ValidateExtraArgs(profile, spec.ExtraArgs, req.ExtraArgs); err != nil {
 		return resolvedSpawn{}, err
 	}
@@ -139,7 +267,7 @@ func resolveSpawnConfig(req SpawnRequest) (resolvedSpawn, error) {
 	if err != nil {
 		return resolvedSpawn{}, err
 	}
-	return resolvedSpawn{spec: spec, profile: profile, model: model, effort: effort, agentArgs: agentArgs, placement: placement}, nil
+	return resolvedSpawn{spec: spec, profile: profile, model: model, effort: effort, agentArgs: agentArgs, placement: placement, workflow: binding}, nil
 }
 
 func executeSpawn(ctx context.Context, req SpawnRequest, r resolvedSpawn, identity RunIdentity) (SpawnResult, error) {
@@ -162,6 +290,8 @@ func executeSpawn(ctx context.Context, req SpawnRequest, r resolvedSpawn, identi
 		return SpawnResult{}, err
 	}
 	meta := identity.roleMeta(r.spec.Name, req.Purpose, terminalID)
+	meta.Workflow = r.workflow.name
+	meta.Slot = r.workflow.slot
 	if err := recordRoleState(req.StateFile, target.paneID, meta); err != nil {
 		return SpawnResult{}, err
 	}
@@ -181,6 +311,8 @@ func executeSpawn(ctx context.Context, req SpawnRequest, r resolvedSpawn, identi
 		Purpose:      req.Purpose,
 		WorktreePath: target.worktreePath,
 		Launcher:     launcherName(r.profile),
+		Workflow:     r.workflow.name,
+		Slot:         r.workflow.slot,
 	}
 	identity.applyToSpawnResult(&res)
 	return res, nil
@@ -397,13 +529,14 @@ func recordRoleState(stateFile, paneID string, meta RoleMeta) error {
 }
 
 func submitInitialTask(ctx context.Context, r resolvedSpawn, agentName, task string, wait bool) error {
-	if task == "" {
+	workflowContext := r.workflow.context
+	if workflowContext == "" && task == "" {
 		return nil
 	}
 	if !r.profile.HerdrNative {
 		return fmt.Errorf("--task auto-prompt is only supported for Herdr-native agents (not %q); use pane directly or pass prompt via --", r.profile.Kind)
 	}
-	prompt := ComposePrompt(r.spec.Instructions, task)
+	prompt := ComposeWorkflowPrompt(r.spec.Instructions, workflowContext, task)
 	cmdArgs := []string{"agent", "prompt", agentName, prompt}
 	if wait {
 		cmdArgs = append(cmdArgs, "--wait")
@@ -422,8 +555,8 @@ func buildDryRunResult(req SpawnRequest, r resolvedSpawn, identity RunIdentity) 
 			startCmd = append(startCmd, r.agentArgs...)
 		}
 		cmds = append(cmds, startCmd)
-		if req.Task != "" {
-			promptCmd := []string{"herdr", "agent", "prompt", agentName, ComposePrompt(r.spec.Instructions, req.Task)}
+		if r.workflow.context != "" || req.Task != "" {
+			promptCmd := []string{"herdr", "agent", "prompt", agentName, ComposeWorkflowPrompt(r.spec.Instructions, r.workflow.context, req.Task)}
 			if req.Wait {
 				promptCmd = append(promptCmd, "--wait")
 			}
@@ -444,6 +577,8 @@ func buildDryRunResult(req SpawnRequest, r resolvedSpawn, identity RunIdentity) 
 		Launcher:        launcherName(r.profile),
 		DryRun:          true,
 		PlannedCommands: cmds,
+		Workflow:        r.workflow.name,
+		Slot:            r.workflow.slot,
 	}
 	identity.applyToSpawnResult(&res)
 	return res

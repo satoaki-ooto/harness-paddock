@@ -142,6 +142,20 @@ func ComposePrompt(instructions, task string) string {
 	return instructions + "\n\n---\n\n" + task
 }
 
+// ComposeWorkflowPrompt joins role instructions, workflow context, and the
+// task with the same "---" separator as ComposePrompt, skipping empty
+// sections. With an empty workflowContext the output is byte-identical to
+// ComposePrompt(instructions, task).
+func ComposeWorkflowPrompt(instructions, workflowContext, task string) string {
+	var sections []string
+	for _, s := range []string{instructions, workflowContext, task} {
+		if s = strings.TrimSpace(s); s != "" {
+			sections = append(sections, s)
+		}
+	}
+	return strings.Join(sections, "\n\n---\n\n")
+}
+
 func ShellJoin(args []string) string {
 	quoted := make([]string, len(args))
 	for i, a := range args {

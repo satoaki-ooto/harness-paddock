@@ -823,17 +823,17 @@ func TestValidateWorkflowsAggregatesAndDisplayName(t *testing.T) {
 	}
 }
 
-func TestIsValidWorkflowIdent(t *testing.T) {
+func TestWorkflowIdentifierSyntax(t *testing.T) {
 	valid := []string{"a", "abc", "a.b", "a_b", "a-b", "0", "0abc", "a" + strings.Repeat("b", 63)}
 	invalid := []string{"", "A", "aB", ".a", "-a", "_a", "a b", "a/b", "a:b", strings.Repeat("a", 65)}
 	for _, s := range valid {
-		if !isValidWorkflowIdent(s) {
-			t.Fatalf("isValidWorkflowIdent(%q) = false, want true", s)
+		if err := ValidateIdentifier(s); err != nil {
+			t.Fatalf("ValidateIdentifier(%q) = %v, want nil", s, err)
 		}
 	}
 	for _, s := range invalid {
-		if isValidWorkflowIdent(s) {
-			t.Fatalf("isValidWorkflowIdent(%q) = true, want false", s)
+		if err := ValidateIdentifier(s); err == nil {
+			t.Fatalf("ValidateIdentifier(%q) = nil, want error", s)
 		}
 	}
 }

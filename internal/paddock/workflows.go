@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -225,7 +224,7 @@ func parseWorkflowMarkdown(src, path, scope string) (WorkflowSpec, error) {
 }
 
 // parseWorkflowTOML mirrors parseRoleTOML but validates keys with
-// isWorkflowKey: slot identifiers allow '.' (see workflowIdentPattern),
+// isWorkflowKey: slot identifiers allow '.' (see paddockIdentPattern),
 // which roles.go's isBareKey rejects, so dotted slot keys like
 // slot_review.api need this parallel parser. Values, arrays, comments, and
 // error shapes are shared with the role parser via parseTOMLValue.
@@ -380,6 +379,18 @@ func WorkflowSlotContent(wf WorkflowSpec, slot string) (role, content string, er
 	return role, strings.Join(parts, "\n\n"), nil
 }
 
+// WorkflowSharedContent returns the shared section of the workflow body
+// (the text before the first `## for: <slot>` heading), trimmed the same way
+// WorkflowSlotContent trims it. It returns "" when the shared section is
+// empty or absent.
+func WorkflowSharedContent(wf WorkflowSpec) string {
+	shared, _ := splitWorkflowBody(wf.Body)
+	if strings.TrimSpace(shared) == "" {
+		return ""
+	}
+	return strings.TrimRight(shared, "\n")
+}
+
 // WorkflowDisplayName returns the frontmatter name, falling back to the file
 // stem so messages about invalid (unnamed) definitions stay actionable.
 func WorkflowDisplayName(wf WorkflowSpec) string {
@@ -387,16 +398,6 @@ func WorkflowDisplayName(wf WorkflowSpec) string {
 		return wf.Name
 	}
 	return strings.TrimSuffix(filepath.Base(wf.Path), ".md")
-}
-
-const workflowIdentPattern = `^[a-z0-9][a-z0-9._-]{0,63}$`
-
-// workflowIdentRe is deliberately package-local and distinctly named so it
-// cannot collide with the identifier regex introduced by #23 (identity.go).
-var workflowIdentRe = regexp.MustCompile(workflowIdentPattern)
-
-func isValidWorkflowIdent(s string) bool {
-	return workflowIdentRe.MatchString(s)
 }
 
 func ValidateWorkflow(wf WorkflowSpec, roles []RoleSpec) []WorkflowIssue {
@@ -431,8 +432,8 @@ func validateWorkflow(wf WorkflowSpec, roleNames map[string]bool) []WorkflowIssu
 	}
 	if wf.Name == "" {
 		add(`missing required field "name"`)
-	} else if !isValidWorkflowIdent(wf.Name) {
-		add("invalid workflow name %q: must match %s", wf.Name, workflowIdentPattern)
+	} else if ValidateIdentifier(wf.Name) != nil {
+		add("invalid workflow name %q: must match %s", wf.Name, paddockIdentPattern)
 	}
 	if strings.TrimSpace(wf.Description) == "" {
 		add(`missing required field "description"`)
@@ -454,8 +455,8 @@ func validateSlotBindings(wf WorkflowSpec, roleNames map[string]bool, add func(s
 	}
 	sort.Strings(slots)
 	for _, slot := range slots {
-		if !isValidWorkflowIdent(slot) {
-			add("invalid slot identifier %q: must match %s", slot, workflowIdentPattern)
+		if ValidateIdentifier(slot) != nil {
+			add("invalid slot identifier %q: must match %s", slot, paddockIdentPattern)
 		}
 		switch role := wf.Slots[slot]; {
 		case role == "":

@@ -9,15 +9,16 @@ import (
 	"time"
 )
 
-// paddockIdentRe is the shared identifier syntax for run, work item, attempt,
-// workflow, and slot names. Named distinctly from workflows.go's helper so
-// both can coexist in this package.
-var paddockIdentRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+// paddockIdentPattern is the shared identifier syntax for run, work item,
+// attempt, workflow, and slot names.
+const paddockIdentPattern = `^[a-z0-9][a-z0-9._-]{0,63}$`
+
+var paddockIdentRe = regexp.MustCompile(paddockIdentPattern)
 
 // ValidateIdentifier reports whether s is a valid paddock identifier.
 func ValidateIdentifier(s string) error {
 	if !paddockIdentRe.MatchString(s) {
-		return fmt.Errorf("invalid identifier %q: must match ^[a-z0-9][a-z0-9._-]{0,63}$", s)
+		return fmt.Errorf("invalid identifier %q: must match %s", s, paddockIdentPattern)
 	}
 	return nil
 }
@@ -68,7 +69,7 @@ func resolveIdentity(req SpawnRequest) (RunIdentity, error) {
 	}
 	if id.RunID == "" {
 		if id.WorkItemID != "" || id.Ref != "" || id.ParentRun != "" || id.Mode != "" {
-			return RunIdentity{}, errors.New("--wi, --ref, --parent-run, and --mode require an active run (--run)")
+			return RunIdentity{}, errors.New("--wi, --ref, --parent-run, and --mode require an active run (--run or --workflow)")
 		}
 		return id, nil
 	}
@@ -96,6 +97,12 @@ func validateRef(ref string) error {
 		}
 	}
 	return nil
+}
+
+// GenerateRunID returns a collision-safe run ID of the form
+// run-<unix-hex>-<rand-hex>.
+func GenerateRunID() (string, error) {
+	return newPaddockID("run")
 }
 
 // generateAttemptID returns a collision-safe attempt ID of the form

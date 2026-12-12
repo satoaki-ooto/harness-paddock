@@ -110,3 +110,101 @@ func TestListRunFilterCLINoMatch(t *testing.T) {
 		t.Fatalf("got %d entries for unknown run, want 0:\n%s", len(entries), stdout)
 	}
 }
+
+const listWorkflowStateJSON = `{
+	"by_pane_id": {
+		"w1:p1": {"role": "coder", "workflow": "flow", "slot": "coder", "run_id": "run-1", "attempt_id": "att-1", "terminal_id": "term-live-1"},
+		"w1:p2": {"role": "reviewer", "workflow": "flow", "slot": "reviewer", "run_id": "run-1", "attempt_id": "att-2", "terminal_id": "term-old-2"},
+		"w1:p3": {"role": "runner", "workflow": "other", "run_id": "run-9", "attempt_id": "att-3", "terminal_id": "term-live-3"}
+	}
+}`
+
+func writeListWorkflowState(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte(listWorkflowStateJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestListWorkflowFilterCLIJSON(t *testing.T) {
+	installFakeHerdr(t, listRunSnapshotJSON)
+	stateFile := writeListWorkflowState(t)
+
+	code, stdout, stderr := runListCapture(t, "--workflow", "flow", "--json", "--state-file", stateFile)
+	if code != 0 {
+		t.Fatalf("runList exit code = %d, stderr:\n%s", code, stderr)
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal([]byte(stdout), &entries); err != nil {
+		t.Fatalf("stdout is not a JSON entry list: %v\n%s", err, stdout)
+	}
+	if len(entries) != 1 || entries[0]["pane_id"] != "w1:p1" {
+		t.Fatalf("--workflow flow must return only the anchor-verified pane w1:p1:\n%s", stdout)
+	}
+}
+
+func TestListWorkflowFilterCLIText(t *testing.T) {
+	installFakeHerdr(t, listRunSnapshotJSON)
+	stateFile := writeListWorkflowState(t)
+
+	code, stdout, stderr := runListCapture(t, "--workflow", "flow", "--state-file", stateFile)
+	if code != 0 {
+		t.Fatalf("runList exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if !strings.Contains(stdout, "w1:p1") {
+		t.Fatalf("text output missing verified pane w1:p1:\n%s", stdout)
+	}
+	for _, stale := range []string{"w1:p2", "w1:p3"} {
+		if strings.Contains(stdout, stale) {
+			t.Fatalf("text output must exclude %s (stale anchor / other workflow):\n%s", stale, stdout)
+		}
+	}
+}
+
+func TestListWorkflowFilterCLIWithRun(t *testing.T) {
+	installFakeHerdr(t, listRunSnapshotJSON)
+	stateFile := writeListWorkflowState(t)
+
+	code, stdout, stderr := runListCapture(t, "--workflow", "flow", "--run", "run-1", "--json", "--state-file", stateFile)
+	if code != 0 {
+		t.Fatalf("runList exit code = %d, stderr:\n%s", code, stderr)
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal([]byte(stdout), &entries); err != nil {
+		t.Fatalf("stdout is not a JSON entry list: %v\n%s", err, stdout)
+	}
+	if len(entries) != 1 || entries[0]["pane_id"] != "w1:p1" {
+		t.Fatalf("--workflow flow --run run-1 must return only w1:p1:\n%s", stdout)
+	}
+
+	code, stdout, stderr = runListCapture(t, "--workflow", "flow", "--run", "run-9", "--json", "--state-file", stateFile)
+	if code != 0 {
+		t.Fatalf("runList exit code = %d, stderr:\n%s", code, stderr)
+	}
+	entries = nil
+	if err := json.Unmarshal([]byte(stdout), &entries); err != nil {
+		t.Fatalf("stdout is not a JSON entry list: %v\n%s", err, stdout)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("--workflow flow --run run-9 must return 0 entries:\n%s", stdout)
+	}
+}
+
+func TestListWorkflowFilterCLINoMatch(t *testing.T) {
+	installFakeHerdr(t, listRunSnapshotJSON)
+	stateFile := writeListWorkflowState(t)
+
+	code, stdout, stderr := runListCapture(t, "--workflow", "ghost", "--json", "--state-file", stateFile)
+	if code != 0 {
+		t.Fatalf("runList exit code = %d, stderr:\n%s", code, stderr)
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal([]byte(stdout), &entries); err != nil {
+		t.Fatalf("stdout is not a JSON entry list: %v\n%s", err, stdout)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("got %d entries for unknown workflow, want 0:\n%s", len(entries), stdout)
+	}
+}

@@ -91,6 +91,7 @@ func parseListFlags(prog string, args []string, stderr io.Writer) (listOptions, 
 	fs.StringVar(&opts.filter.Role, "role", "", "filter by role")
 	fs.StringVar(&opts.filter.Kind, "kind", "", "filter by agent kind (claude, devin, agy, droid, ...)")
 	fs.StringVar(&opts.filter.RunID, "run", "", "filter by run ID (requires matching live terminal_id anchor)")
+	fs.StringVar(&opts.filter.Workflow, "workflow", "", "filter by workflow name (requires matching live terminal_id anchor)")
 	fs.StringVar(&opts.stateFile, "state-file", paddock.DefaultStatePath(), "path to state.json")
 	if err := fs.Parse(args); err != nil {
 		return listOptions{}, err
