@@ -130,7 +130,8 @@ flowchart TD
     ArchiveStep --> FinalRev["MANDATORY GATE: reviewer (read-only) — Review main..HEAD (code + Done when evidence + archive commit + openspec/specs/ diff)"]
     FinalRev -- "FAIL / accepted nit" --> ArchiveStep
 
-    FinalRev -- "PASS" --> Coord["Stage B3: coordinator (claude-sonnet-5-5, dedicated tab, /pr-create) — Verify preconditions, git push, gh pr create (Closes #N, Change, Verification, Archive), watch CI & bots"]
+    FinalRev -- "PASS" --> GateInt["Join gate (B2-Integrate): pdk gate check --run <run_id> --sha <sha> --workflow issue-to-pr --gate integrate exits 0"]
+    GateInt --> Coord["Stage B3: coordinator (claude-sonnet-5-5, dedicated tab, /pr-create) — Verify preconditions, pdk gate check --gate push exits 0, git push, gh pr create (Closes #N, Change, Verification, Archive), watch CI & bots"]
     Coord --> BotCheck{"Bot review findings?"}
 
     BotCheck -- "False positive / known decision" --> ReplyResolve["coordinator: reply with evidence & resolve"]
@@ -154,6 +155,10 @@ flowchart TD
 - **Branch WI worktrees from the committed spec**: Create per-WI worktrees *after* committing `openspec/changes/<N>-<slug>/` on the base branch so every parallel `coder` sees the exact same specs and tasks.
 - **Avoid `tasks.md` merge conflicts**: Parallel `coder` worktrees only commit code and tests. Checkbox updates (`[x]`) in `tasks.md` are applied once during Stage B2 integration on the base branch.
 - **Archive before final review (Guardrail-strict)**: Run `openspec archive "<name>" -y` and commit it separately (`chore(openspec): archive <name>`) during Stage B2 integration so it passes through the mandatory final `reviewer` gate before `coordinator` pushes or opens the PR.
+- **Record verdicts & memory in the run ledger (Phase 2a)**: `reviewer` records commit-bound verdicts via `pdk verdict record --sha <sha> --result pass|fail --target wi|spec|final --summary "..."` (`provenance: "verified"` when run inside the spawned Herdr pane, `asserted` outside Herdr); `tech-lead`, `coder`, and `reviewer` persist deferred notes via `pdk memory add --type decision|nit|handoff --body "..." [--ref <file:line>]`; the Commander or coordinator reads them back with `pdk memory list --run <run_id>` for cross-phase handoff and PR/downstream-Issue follow-ups.
+- **Enforce join gates before integrate & push**: Workflows declare named gates in `+++` frontmatter as `gate_<name> = ["<role>:pass", ...]` (e.g. `gate_integrate`, `gate_push` in `issue-to-pr`, resolved against Role TOML names). `pdk gate check --run <run_id> --sha <sha> --workflow issue-to-pr --gate integrate` must exit `0` before the B2-Integrate -> B3 handoff, and `pdk gate check --run <run_id> --sha HEAD --workflow issue-to-pr --gate push` must exit `0` before `git push` (exit `3` = gate failed, `1` = runtime error, `2` = usage error; only `verified` `fleet` verdicts on the exact commit SHA count unless `--allow-asserted` is passed). Opt-in `pdk hook install pre-push` enforces the push gate automatically and never accepts asserted verdicts.
+- **Role relabel clears the `terminal_id` anchor**: `pdk role set <target> <new-role>` assigning a *different* role clears the recorded `terminal_id` anchor while preserving run identity fields — the pane then fails closed in `pdk context`, `pdk list --run/--workflow`, and `pdk hook run pre-push` until re-spawned (purpose-only updates keep the anchor).
+- **Commander handoff precondition**: Before sending a re-review to `reviewer` or handing off to `coder` or `coordinator`, the Commander MUST confirm the upstream agent has settled (`idle`/`done`), read its output via `herdr agent read`, and verified the actual on-disk files / `git diff` / commit SHA match what the downstream prompt claims.
 
 ## PR & Bot Review Triage Sequence
 
@@ -167,6 +172,7 @@ sequenceDiagram
     participant Lead as worktree-lead (root repo)
 
     Coord->>Coord: Verify preconditions (all_done, no open Escalation, archive commit present)
+    Coord->>Coord: pdk gate check --run <run_id> --sha HEAD --workflow issue-to-pr --gate push (exit 0) + pdk memory list --run <run_id> for deferred nits/decisions
     Coord->>GH: git push & gh pr create (Closes #N, Change, Verification, Archive)
     Coord->>GH: Watch CI, Devin Review, Kilo Code Review
     GH-->>Coord: Review threads posted
@@ -211,7 +217,11 @@ sequenceDiagram
 | **No unreviewed commit leaves a worktree** | Every Design Doc, OpenSpec Change, WI commit, archive commit, and fix/nit commit must receive a `reviewer` PASS before integration into the base branch or `git push` by `coordinator`. |
 | **1 question = 1 `researcher` session (`/ask`)** | Prevents context bleed and runaway deep-dives; keeps factual verification focused and verifiable (`CONFIRMED / WRONG / PARTIAL`). |
 | **Manage role lifecycles intentionally** | Close ephemeral `researcher` sessions immediately, but keep `tech-lead` alive through Track B1/PR escalations and keep `coordinator` alive from push through merge to avoid cold-start overhead and context loss. |
-| **Preserve deferred nits & mid-phase decisions** | Before closing `reviewer` or `tech-lead`, persist any `## Workflow follow-up` items, deferred non-blocking nits, and micro-decisions affecting downstream Phases into the PR body, downstream Issue comment, or project memory. |
+| **Preserve deferred nits & mid-phase decisions** | Before closing `reviewer` or `tech-lead`, persist any `## Workflow follow-up` items, deferred non-blocking nits, and micro-decisions affecting downstream Phases into the run ledger via `pdk memory add --type decision|nit|handoff` (read back with `pdk memory list --run <run_id>`), the PR body, or downstream Issue comments. |
+| **Verify join gates before integrate & push** | `pdk gate check` evaluates `verified` `fleet` `<role>:pass` verdicts on the exact commit SHA declared by workflow `gate_<name>` frontmatter (`gate_integrate` at B2-Integrate, `gate_push` before `git push`); exit `0` is required and the opt-in `pdk hook install pre-push` hook enforces the push gate without ever accepting `--allow-asserted` verdicts. |
+| **Record verdicts & memory in the run ledger** | Facts (`pdk verdict record`, `provenance: "verified"` only inside `terminal_id`-anchored spawned panes) stay strictly separate from derived memory (`pdk memory add`); memory never feeds gate evaluation, and verdicts bind to normalized commit SHAs (SHA-1 or SHA-256). |
+| **Commander handoff precondition** | Before sending a re-review to `reviewer` or handing off to `coder`/`coordinator`, confirm the upstream agent settled (`idle`/`done`), its output was read (`herdr agent read`), and the actual on-disk files / `git diff` / commit SHA match what the downstream prompt claims. |
+| **Role change clears `terminal_id` anchor** | `pdk role set` assigning a different role clears the pane's recorded `terminal_id` (run identity is preserved), so the pane fails closed in `pdk context`, `pdk list --run/--workflow`, and `pdk hook run pre-push` until re-spawned — a relabelled pane cannot keep recording `verified` verdicts under the wrong role. |
 | **Dedicated tabs for non-coding roles** | Use `herdr tab create` for `planner`, `tech-lead`, `researcher`, `reviewer`, and `coordinator` so panes stay readable until `pdk spawn --target tab` (`v0.3.0`) is implemented. |
 | **Never auto-approve `blocked` prompts** | Surface the visible screen (`herdr agent read --source visible`) to the human and wait for explicit approval. |
 | **Explicit authorization for merge & cleanup** | `coordinator` only runs `gh pr merge` when authorized (using the merge strategy approved by the human); `worktree-lead` only runs `wt remove` when requested. |

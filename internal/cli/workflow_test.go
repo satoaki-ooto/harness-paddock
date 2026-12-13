@@ -782,6 +782,23 @@ func TestWorkflowCLIValidateStarterWorkflow(t *testing.T) {
 	if !strings.Contains(stdout, "ok: issue-to-pr") {
 		t.Fatalf("validate output missing ok line:\n%s", stdout)
 	}
+
+	// The starter workflow declares the Phase 2a join gates.
+	code, stdout, _ = execWorkflow("get", "issue-to-pr", "--json", "--workflows-dir", wfDir)
+	if code != 0 {
+		t.Fatalf("get exit code = %d, want 0\nstdout:\n%s", code, stdout)
+	}
+	var spec paddock.WorkflowSpec
+	if err := json.Unmarshal([]byte(stdout), &spec); err != nil {
+		t.Fatalf("invalid get JSON: %v\n%s", err, stdout)
+	}
+	wantGates := map[string][]string{
+		"integrate": {"reviewer:pass"},
+		"push":      {"reviewer:pass"},
+	}
+	if !reflect.DeepEqual(spec.Gates, wantGates) {
+		t.Fatalf("gates = %v, want %v", spec.Gates, wantGates)
+	}
 }
 
 func TestWorkflowCLIListTextEscapesMetadataFields(t *testing.T) {

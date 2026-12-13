@@ -28,6 +28,9 @@ A lightweight Go CLI for role-based AI coding agent orchestration on top of [Her
   - `PADDOCK_WORKFLOWS_DIR` replaces discovery entirely; `--workflows-dir` overrides per command.
 - **Runtime state**:
   - `~/.local/state/paddock/state.json` (override with `--state-file` or `$PADDOCK_STATE_FILE`)
+- **Shared event ledger** (Phase 2a; `pdk verdict` / `pdk memory` / `pdk gate check` / `pdk hook`):
+  - `$XDG_STATE_HOME/paddock/ledger` (default `~/.local/state/paddock/ledger`; override with `--ledger-dir` or `$PADDOCK_LEDGER_DIR`)
+  - Events are stored per run at `<ledger>/<repo-key>/runs/<run_id>/events/` as immutable one-file-per-event JSON records; `<repo-key>` (`<sanitized-name>-<sha256[:12]>`) derives from the canonical `git rev-parse --git-common-dir`, so normal repos, linked `wt` worktrees, and bare repos resolve to the same ledger.
 
 ## Role Definitions (`*.toml`) & `extra_args`
 
@@ -116,7 +119,7 @@ slot_reviewer = "reviewer"
 Coder-specific guardrails ...
 ```
 
-- **Frontmatter keys**: `name` and `description` are required; `default_mode` is `fleet` or `swarm` (default `fleet`); `version` is optional; `slot_<slot> = "<role>"` binds a slot identifier to an existing role name. Slot and workflow names must match `^[a-z0-9][a-z0-9._-]{0,63}$`.
+- **Frontmatter keys**: `name` and `description` are required; `default_mode` is `fleet` or `swarm` (default `fleet`); `version` is optional; `slot_<slot> = "<role>"` binds a slot identifier to an existing role name; `gate_<name> = ["<role>:pass", ...]` declares a named join gate evaluated by `pdk gate check --workflow <name> --gate <name>` (entries must be non-empty, duplicate-free `"<role>:pass"` strings naming existing roles). Slot, gate, and workflow names must match `^[a-z0-9][a-z0-9._-]{0,63}$`.
 - **Body**: the shared section (everything before the first `## for:` heading) plus one section per `## for: <slot>` heading (headings inside fenced code blocks are ignored). `pdk spawn --workflow <name> --slot <slot>` injects the shared section plus only the matching slot section.
 - Role TOMLs stay workflow-agnostic — workflows reference roles by name and never modify them.
 
@@ -167,6 +170,8 @@ pdk list --run run-6b1d44c5-190df939
 pdk list --workflow issue-to-pr --agents-only --json
 ```
 
+Note: `pdk role set <target> <role>` assigning a *different* role clears the pane's recorded `terminal_id` anchor (run identity fields are preserved) — the pane then fails closed in `pdk context`, `pdk list --run/--workflow`, and `pdk hook run pre-push` until it is re-spawned. Purpose-only updates keep the anchor.
+
 ### `pdk context` — pane self-identity
 
 A spawned agent (or hook) can inspect its own recorded identity from inside its pane:
@@ -177,6 +182,55 @@ pdk context --json   # machine-readable PaneContext
 ```
 
 Resolution uses `$HERDR_PANE_ID` + `state.json` (honoring `PADDOCK_STATE_FILE`, override with `--state-file`) and verifies the recorded `terminal_id` against the live Herdr snapshot, so it requires `HERDR_ENV=1`. It fails closed — naming the consulted state file — when `HERDR_ENV != 1`, `HERDR_PANE_ID` is unset/untracked, or the anchor is stale (pane ID reuse).
+
+## Shared Event Ledger, Memory & Join Gates (Phase 2a)
+
+`pdk` keeps an append-only per-run event ledger (one JSON file per event, written via atomic rename) that strictly separates review **facts** (`kind: "verdict"`) from **derived memory** (`kind: "memory"`), plus a deterministic join-gate evaluator and an opt-in `git pre-push` hook.
+
+### Verdicts (`pdk verdict record|list`)
+
+```bash
+pdk verdict record --sha HEAD --result pass --target wi --summary "reviewed WI-1"
+pdk verdict record --sha <commit-sha> --result fail --target final --summary "..."
+pdk verdict list --run run-6b1d44c5-190df939 [--wi wi-1] [--sha <sha>] [--json]
+```
+
+- `--sha` accepts `HEAD` or a lowercase hex SHA prefix (4-64 chars); the repo's object format is auto-detected (SHA-1 40-hex or SHA-256 64-hex). `--target` is `wi` (default), `spec`, or `final`.
+- Under `HERDR_ENV=1` inside a spawned pane, the verdict records `provenance: "verified"` bound to the pane's verified `run_id`/`role`/`slot`/`attempt_id` and live `terminal_id` anchor; untracked, stale, or contradictory contexts fail closed, and explicit `--run`/`--role`/`--wi`/`--mode`/`--slot` flags may only confirm (never contradict or backfill) the recorded identity. Outside Herdr, `--run` and `--role` are required and the verdict records `provenance: "asserted"`.
+
+### Memory (`pdk memory add|list`)
+
+```bash
+pdk memory add --type nit --body "deferred nit" --ref "internal/paddock/state.go:42"
+pdk memory add --type decision --body "chose ff-only integration"
+pdk memory list --run run-6b1d44c5-190df939 [--wi wi-1] [--type nit] [--json]
+```
+
+- `--type` is `decision`, `nit`, or `handoff`; `--ref` is repeatable. Memory is advisory derived context — it never feeds join-gate evaluation and `pdk verdict list` never returns it (and vice versa). Inside Herdr the pane context supplies defaults with explicit-flag fallback; `--run` is required when no verified pane `run_id` is available.
+
+### Join gates (`pdk gate check`)
+
+```bash
+pdk gate check --run run-6b1d44c5-190df939 --sha HEAD \
+  --workflow issue-to-pr --gate push [--json]
+pdk gate check --run <id> --sha <sha> --require reviewer:pass --require tech-lead:pass
+```
+
+- Evaluates the **latest** `verified` `fleet` verdict per required `<role>:pass` on the exact normalized commit SHA (a newer `pass` supersedes an earlier `fail` and vice versa; `fail` wins exact-`ts` ties). `--wi` scopes evaluation to one work item; omitting it evaluates across all WIs for `(run_id, commit_sha)`.
+- Requirement precedence: repeatable `--require <role>:pass` > `--workflow <name>` + `--gate <name>` (resolves `gate_<name>` frontmatter) > default `reviewer:pass`. `--allow-asserted` also accepts `provenance: "asserted"` verdicts (offline/CI only — never used by `pdk hook`).
+- Exit codes: `0` = passed, `3` = gate failed, `1` = runtime error, `2` = usage/validation error.
+
+### Opt-in `pre-push` hook (`pdk hook`)
+
+```bash
+pdk hook install pre-push     # writes managed .git/hooks/pre-push (honors core.hooksPath)
+pdk hook status pre-push [--json]
+pdk hook uninstall pre-push
+pdk hook run pre-push [-- <remote-name> <remote-url>]   # what git invokes
+```
+
+- `install` refuses to overwrite a non-paddock hook and `uninstall` removes only paddock-managed files. The hook script is a thin `exec pdk hook run pre-push`.
+- On `git push`, `pdk hook run pre-push` resolves the active run (verified pane `run_id`, `PADDOCK_RUN_ID`, or pass-through), skips branch deletions, and runs the push gate — the active workflow's `gate_push` when declared, else `reviewer:pass` — on every non-deletion pushed tip SHA without `--allow-asserted`. Any failing ref aborts the push (exit `3`); pushes with no active run pass through, while stale/unanchored tracked run panes or `PADDOCK_RUN_ID` mismatches fail closed (exit `1`).
 
 ## Spawn Placement (`--target` / `--tab` / `--direction`)
 
@@ -285,6 +339,14 @@ pdk spawn --workflow issue-to-pr --slot coder --wi wi-1 --ref "gh:org/repo#26" \
 # 4. Inspect own identity from inside a spawned pane (requires HERDR_ENV=1)
 pdk context --json
 
-# 5. Close a paddock-managed pane/agent and clean up state.json
+# 5. Record review facts & derived memory, and check join gates
+pdk verdict record --sha HEAD --result pass --target wi --summary "..."
+pdk verdict list --run run-6b1d44c5-190df939 --json
+pdk memory add --type nit --body "deferred nit" --ref "file.go:12"
+pdk memory list --run run-6b1d44c5-190df939
+pdk gate check --run run-6b1d44c5-190df939 --sha HEAD --workflow issue-to-pr --gate push
+pdk hook install pre-push   # opt-in: enforce the push gate on git push
+
+# 6. Close a paddock-managed pane/agent and clean up state.json
 pdk close inspector-w0p6
 ```
