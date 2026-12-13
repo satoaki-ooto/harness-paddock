@@ -40,7 +40,9 @@ func ResolveHooksDir(ctx context.Context, cwd string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve git hooks dir for %s: %w", cwd, err)
 	}
-	raw := strings.TrimSpace(string(out))
+	// Trim only the line ending git appends: a core.hooksPath value may
+	// legitimately begin or end with whitespace, which TrimSpace would eat.
+	raw := strings.TrimSuffix(strings.TrimSuffix(string(out), "\n"), "\r")
 	if raw == "" {
 		return "", fmt.Errorf("git rev-parse --git-path hooks for %s returned an empty path", cwd)
 	}

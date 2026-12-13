@@ -230,6 +230,38 @@ func TestHookManageCoreHooksPath(t *testing.T) {
 		}
 	})
 
+	t.Run("hooksPath surrounding whitespace preserved", func(t *testing.T) {
+		repo := initTestGitRepo(t, "sha1")
+		// Trailing whitespace in core.hooksPath is significant: trimming the
+		// rev-parse output with TrimSpace would silently strip it and install
+		// into a different directory than git itself uses.
+		hooksDir := filepath.Join(t.TempDir(), "my hooks ")
+		gitRun(t, repo, "config", "core.hooksPath", hooksDir)
+
+		dir, err := ResolveHooksDir(ctx, repo)
+		if err != nil {
+			t.Fatalf("ResolveHooksDir failed: %v", err)
+		}
+		if dir != hooksDir {
+			t.Fatalf("ResolveHooksDir = %q, want whitespace-preserved %q", dir, hooksDir)
+		}
+
+		if err := InstallHook(ctx, repo, HookPrePush); err != nil {
+			t.Fatalf("InstallHook failed: %v", err)
+		}
+		hookPath := filepath.Join(hooksDir, HookPrePush)
+		if got := hookManageTestReadFile(t, hookPath); got != hookManageTestWantScript {
+			t.Fatalf("hook content = %q, want %q", got, hookManageTestWantScript)
+		}
+		st, err := GetHookStatus(ctx, repo, HookPrePush)
+		if err != nil {
+			t.Fatalf("GetHookStatus failed: %v", err)
+		}
+		if st.Status != "installed" || st.Path != hookPath {
+			t.Fatalf("status = %+v, want installed at %q", st, hookPath)
+		}
+	})
+
 	t.Run("relative path from subdirectory", func(t *testing.T) {
 		repo := initTestGitRepo(t, "sha1")
 		gitRun(t, repo, "config", "core.hooksPath", ".custom-hooks")

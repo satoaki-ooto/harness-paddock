@@ -30,25 +30,48 @@ func ParsePrePushRefs(r io.Reader) ([]HookPushRef, error) {
 	lineNo := 0
 	for scanner.Scan() {
 		lineNo++
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+		line := strings.TrimSuffix(scanner.Text(), "\r")
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		fields := strings.Fields(line)
-		if len(fields) != 4 {
-			return nil, fmt.Errorf("malformed pre-push stdin line %d: expected 4 fields (<local ref> <local sha> <remote ref> <remote sha>), got %d: %q", lineNo, len(fields), line)
+		localRef, localSHA, remoteRef, remoteSHA, ok := splitPrePushFields(line)
+		if !ok {
+			return nil, fmt.Errorf("malformed pre-push stdin line %d: expected 4 fields (<local ref> <local sha> <remote ref> <remote sha>): %q", lineNo, line)
 		}
 		refs = append(refs, HookPushRef{
-			LocalRef:  fields[0],
-			LocalSHA:  fields[1],
-			RemoteRef: fields[2],
-			RemoteSHA: fields[3],
+			LocalRef:  localRef,
+			LocalSHA:  localSHA,
+			RemoteRef: remoteRef,
+			RemoteSHA: remoteSHA,
 		})
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("read pre-push stdin: %w", err)
 	}
 	return refs, nil
+}
+
+// splitPrePushFields splits one pre-push stdin line into its four fields by
+// peeling the last three ASCII-space-separated tokens off the right: the
+// local ref itself may contain spaces (reflog-style names like
+// "HEAD@{1 day ago}" or Unicode whitespace), which strings.Fields would
+// corrupt. All four fields must be non-empty.
+func splitPrePushFields(line string) (localRef, localSHA, remoteRef, remoteSHA string, ok bool) {
+	rest := line
+	tokens := make([]string, 3)
+	for i := 2; i >= 0; i-- {
+		idx := strings.LastIndexByte(rest, ' ')
+		if idx < 0 {
+			return "", "", "", "", false
+		}
+		tokens[i] = rest[idx+1:]
+		rest = rest[:idx]
+	}
+	localSHA, remoteRef, remoteSHA = tokens[0], tokens[1], tokens[2]
+	localRef = rest
+	ok = localRef != "" && strings.TrimSpace(localRef) != "" &&
+		localSHA != "" && remoteRef != "" && remoteSHA != ""
+	return localRef, localSHA, remoteRef, remoteSHA, ok
 }
 
 // HookRunContextOptions carries the inputs ResolveHookRunContext needs,
@@ -99,6 +122,12 @@ func ResolveHookRunContext(ctx context.Context, opts HookRunContextOptions) (Hoo
 			return HookRunContext{}, nil
 		}
 		return HookRunContext{Active: true, RunID: opts.EnvRunID}, nil
+	}
+	// An empty resolved state path means PADDOCK_STATE_FILE, XDG_STATE_HOME,
+	// and HOME are all unset: LoadState("") would silently pass through, so
+	// fail closed instead.
+	if statePath == "" {
+		return HookRunContext{}, fmt.Errorf("cannot resolve state.json path for pane %s: PADDOCK_STATE_FILE, XDG_STATE_HOME, and HOME are all unset", opts.PaneID)
 	}
 	st, err := LoadState(statePath)
 	if err != nil {
@@ -202,10 +231,14 @@ func RunPrePushHook(ctx context.Context, opts HookRunOptions) (HookRunResult, er
 	}
 	result.Workflow, result.Gate = wf, gate
 	for _, ref := range pushed {
+		commitSHA, err := hookRunCommitSHA(ctx, cwd, ref.LocalSHA, len(zeroSHA))
+		if err != nil {
+			return HookRunResult{}, err
+		}
 		res, err := CheckGate(ctx, GateCheckRequest{
 			RunID:         runCtx.RunID,
 			WorkItemID:    "",
-			SHA:           ref.LocalSHA,
+			SHA:           commitSHA,
 			Workflow:      wf,
 			Gate:          gate,
 			AllowAsserted: false,
@@ -221,6 +254,24 @@ func RunPrePushHook(ctx context.Context, opts HookRunOptions) (HookRunResult, er
 		}
 	}
 	return result, nil
+}
+
+// hookRunCommitSHA peels a pushed ref's local object ID to the commit it
+// ultimately points at. git reports the local SHA of an annotated tag push
+// as the tag object ID, which is not a commit and would fail CheckGate's
+// NormalizeCommitSHA prefix match; `<sha>^{commit}` resolves annotated and
+// lightweight tags to their commit while staying the identity for plain
+// commits, and rejects trees/blobs so the push fails closed.
+func hookRunCommitSHA(ctx context.Context, cwd, sha string, wantLen int) (string, error) {
+	out, err := runCmd(ctx, "git", "-C", cwd, "rev-parse", "--verify", "--end-of-options", sha+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("resolve pushed object %s to a commit in %s: %w", sha, cwd, err)
+	}
+	commit := strings.TrimSpace(string(out))
+	if len(commit) != wantLen || !isLowerHexSHA(commit) {
+		return "", fmt.Errorf("git resolved pushed object %s to unexpected commit SHA %q (want %d lowercase hex chars)", sha, commit, wantLen)
+	}
+	return commit, nil
 }
 
 // hookRunZeroSHA returns the all-zero object ID for the repository at cwd

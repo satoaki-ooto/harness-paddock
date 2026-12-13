@@ -140,21 +140,67 @@ func TestHookRunParsePrePushRefs(t *testing.T) {
 			t.Fatalf("refs[0] = %+v, want %+v", refs[0], want)
 		}
 	})
-	t.Run("extra whitespace tolerated", func(t *testing.T) {
-		refs, err := ParsePrePushRefs(strings.NewReader("  refs/heads/a   " + strings.Repeat("a", 40) + "\trefs/heads/a  " + strings.Repeat("0", 40) + "  \n"))
+	t.Run("reflog-style local ref preserved", func(t *testing.T) {
+		sha := strings.Repeat("a", 40)
+		zero := strings.Repeat("0", 40)
+		refs, err := ParsePrePushRefs(strings.NewReader("HEAD@{1 day ago} " + sha + " refs/heads/a " + zero + "\n"))
 		if err != nil {
 			t.Fatalf("ParsePrePushRefs failed: %v", err)
 		}
-		if len(refs) != 1 || refs[0].LocalRef != "refs/heads/a" {
-			t.Fatalf("refs = %+v, want one parsed ref", refs)
+		if len(refs) != 1 {
+			t.Fatalf("refs = %+v, want 1", refs)
+		}
+		if refs[0].LocalRef != "HEAD@{1 day ago}" {
+			t.Fatalf("LocalRef = %q, want reflog-style name preserved verbatim", refs[0].LocalRef)
+		}
+		if refs[0].LocalSHA != sha || refs[0].RemoteRef != "refs/heads/a" || refs[0].RemoteSHA != zero {
+			t.Fatalf("refs[0] = %+v, want sha/ref fields peeled from the right", refs[0])
+		}
+	})
+	t.Run("unicode whitespace inside local ref preserved", func(t *testing.T) {
+		sha := strings.Repeat("a", 40)
+		zero := strings.Repeat("0", 40)
+		// U+00A0 is a Unicode space that strings.Fields would split on; the
+		// ASCII-space right-peel must keep it inside LocalRef.
+		localRef := "refs/heads/a\u00a0b"
+		refs, err := ParsePrePushRefs(strings.NewReader(localRef + " " + sha + " refs/heads/a " + zero + "\n"))
+		if err != nil {
+			t.Fatalf("ParsePrePushRefs failed: %v", err)
+		}
+		if len(refs) != 1 || refs[0].LocalRef != localRef {
+			t.Fatalf("refs = %+v, want LocalRef %q preserved", refs, localRef)
+		}
+	})
+	t.Run("extra ASCII spaces fold into local ref", func(t *testing.T) {
+		sha := strings.Repeat("a", 40)
+		zero := strings.Repeat("0", 40)
+		// Everything left of the last three space-separated tokens is the
+		// local ref, preserved verbatim (including extra/leading spaces).
+		for _, tc := range []struct{ line, want string }{
+			{"refs/heads/a  " + sha + " refs/heads/a " + zero, "refs/heads/a "},
+			{"  refs/heads/a " + sha + " refs/heads/a " + zero, "  refs/heads/a"},
+			{"a b c d e", "a b"},
+		} {
+			refs, err := ParsePrePushRefs(strings.NewReader(tc.line + "\n"))
+			if err != nil {
+				t.Fatalf("ParsePrePushRefs(%q) failed: %v", tc.line, err)
+			}
+			if len(refs) != 1 || refs[0].LocalRef != tc.want {
+				t.Fatalf("ParsePrePushRefs(%q) = %+v, want LocalRef %q", tc.line, refs, tc.want)
+			}
 		}
 	})
 	t.Run("malformed lines fail closed", func(t *testing.T) {
+		sha := strings.Repeat("a", 40)
+		zero := strings.Repeat("0", 40)
 		for _, in := range []string{
-			"refs/heads/a " + strings.Repeat("a", 40) + "\n",              // 2 fields
-			"refs/heads/a " + strings.Repeat("a", 40) + " refs/heads/a\n", // 3 fields
-			"a b c d e\n", // 5 fields
-			"refs/heads/a " + strings.Repeat("a", 40) + " refs/heads/a " + strings.Repeat("0", 40) + " extra\n",
+			"refs/heads/a " + sha + "\n",                             // 2 fields
+			"refs/heads/a " + sha + " refs/heads/a\n",                // 3 fields
+			"a\tb\tc\td\n",                                            // tabs are not separators
+			"refs/heads/a\t" + sha + " refs/heads/a " + zero + "\n",   // tab inside local ref
+			"refs/heads/a " + sha + " refs/heads/a " + zero + " \n",   // trailing space -> empty remote sha
+			" " + sha + " refs/heads/a " + zero + "\n",                // empty local ref
+			"   " + sha + " refs/heads/a " + zero + "\n",              // whitespace-only local ref
 		} {
 			if _, err := ParsePrePushRefs(strings.NewReader(in)); err == nil {
 				t.Fatalf("ParsePrePushRefs(%q) expected error", in)
@@ -286,6 +332,32 @@ func TestHookRunResolveContextUntrackedPane(t *testing.T) {
 			t.Fatalf("HookRunContext = %+v, want %+v", got, want)
 		}
 	})
+}
+
+func TestHookRunResolveContextEmptyStatePath(t *testing.T) {
+	hookRunTestEnv(t)
+	// With HERDR_ENV=1 and a pane id, every state-path source must be
+	// unresolvable for this test: PADDOCK_STATE_FILE and XDG_STATE_HOME are
+	// emptied and HOME is cleared so os.UserHomeDir fails. LoadState("")
+	// would silently pass through, so resolution must fail closed instead.
+	t.Setenv("PADDOCK_STATE_FILE", "")
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("HOME", "")
+	if got := DefaultStatePath(); got != "" {
+		t.Fatalf("DefaultStatePath() = %q, want empty for this fixture", got)
+	}
+	for _, envRun := range []string{"", "run-9"} {
+		_, err := ResolveHookRunContext(context.Background(), HookRunContextOptions{
+			HerdrEnv:      "1",
+			PaneID:        "w1:p1",
+			EnvRunID:      envRun,
+			StatePath:     "",
+			FetchSnapshot: hookRunTestNoFetch(t),
+		})
+		if err == nil {
+			t.Fatalf("envRunID %q: expected fail-closed error for unresolvable state path", envRun)
+		}
+	}
 }
 
 func TestHookRunResolveContextEmptyRecordedRunID(t *testing.T) {
@@ -1038,4 +1110,113 @@ func TestHookRunIntermediateCommitUnreviewed(t *testing.T) {
 	if len(res.Failed) != 0 {
 		t.Fatalf("Failed = %+v, want pass on reviewed tip despite unreviewed ancestor", res.Failed)
 	}
+}
+
+func TestHookRunAnnotatedTag(t *testing.T) {
+	// git reports the local SHA of an annotated tag push as the tag object
+	// ID, not a commit; RunPrePushHook must peel it via <sha>^{commit}
+	// before CheckGate or the prefix match fails spuriously.
+	newTag := func(t *testing.T, repo, name, target string) string {
+		t.Helper()
+		gitRun(t, repo, "tag", "-a", name, "-m", "release "+name, target)
+		return gitRun(t, repo, "rev-parse", "refs/tags/"+name+"^{tag}")
+	}
+	tagLine := func(localRef, tagSHA string) string {
+		zero := strings.Repeat("0", 40)
+		return localRef + " " + tagSHA + " " + localRef + " " + zero
+	}
+
+	t.Run("reviewed commit tag passes", func(t *testing.T) {
+		repo, sha := hookRunTestRepoAndSHA(t, "sha1")
+		tagSHA := newTag(t, repo, "v-good", sha)
+		if tagSHA == sha {
+			t.Fatal("annotated tag object SHA equals commit SHA; fixture is not annotated")
+		}
+		ledgerDir := t.TempDir()
+		hookRunTestWriteVerdict(t, repo, ledgerDir, "run-1", "evt-1-aaaa", "reviewer", sha, "verified")
+		hookRunTestEnv(t)
+		res, err := RunPrePushHook(context.Background(), HookRunOptions{
+			Context:   HookRunContextOptions{EnvRunID: "run-1"},
+			LedgerDir: ledgerDir,
+			CWD:       repo,
+			Stdin:     hookRunTestStdin(tagLine("refs/tags/v-good", tagSHA)),
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(res.Failed) != 0 {
+			t.Fatalf("Failed = %+v, want annotated tag on reviewed commit to pass", res.Failed)
+		}
+	})
+	t.Run("unreviewed commit tag blocks", func(t *testing.T) {
+		repo := initTestGitRepo(t, "sha1")
+		sha := gateCheckTestHeadSHA(t, repo)
+		gitRun(t, repo, "commit", "--allow-empty", "-m", "unreviewed")
+		unreviewed := gateCheckTestHeadSHA(t, repo)
+		tagSHA := newTag(t, repo, "v-bad", unreviewed)
+		ledgerDir := t.TempDir()
+		// Only the older commit holds a verdict; the tag peels to the tip.
+		hookRunTestWriteVerdict(t, repo, ledgerDir, "run-1", "evt-1-aaaa", "reviewer", sha, "verified")
+		hookRunTestEnv(t)
+		res, err := RunPrePushHook(context.Background(), HookRunOptions{
+			Context:   HookRunContextOptions{EnvRunID: "run-1"},
+			LedgerDir: ledgerDir,
+			CWD:       repo,
+			Stdin:     hookRunTestStdin(tagLine("refs/tags/v-bad", tagSHA)),
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(res.Failed) != 1 {
+			t.Fatalf("Failed = %+v, want one failure for unreviewed tag target", res.Failed)
+		}
+		f := res.Failed[0]
+		if f.Ref.LocalSHA != tagSHA {
+			t.Fatalf("Failed[0].Ref.LocalSHA = %s, want pushed tag object %s", f.Ref.LocalSHA, tagSHA)
+		}
+		if f.Result.CommitSHA != unreviewed {
+			t.Fatalf("Failed[0].Result.CommitSHA = %s, want peeled commit %s", f.Result.CommitSHA, unreviewed)
+		}
+	})
+	t.Run("sha256 annotated tag passes", func(t *testing.T) {
+		repo, sha := hookRunTestRepoAndSHA(t, "sha256")
+		if len(sha) != 64 {
+			t.Fatalf("sha256 repo HEAD = %q, want 64 hex chars", sha)
+		}
+		tagSHA := newTag(t, repo, "v256", sha)
+		ledgerDir := t.TempDir()
+		hookRunTestWriteVerdict(t, repo, ledgerDir, "run-1", "evt-1-aaaa", "reviewer", sha, "verified")
+		hookRunTestEnv(t)
+		zero := strings.Repeat("0", 64)
+		res, err := RunPrePushHook(context.Background(), HookRunOptions{
+			Context:   HookRunContextOptions{EnvRunID: "run-1"},
+			LedgerDir: ledgerDir,
+			CWD:       repo,
+			Stdin:     hookRunTestStdin("refs/tags/v256 " + tagSHA + " refs/tags/v256 " + zero),
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(res.Failed) != 0 {
+			t.Fatalf("Failed = %+v, want sha256 annotated tag to pass", res.Failed)
+		}
+	})
+	t.Run("non-commit object fails closed", func(t *testing.T) {
+		repo, _ := hookRunTestRepoAndSHA(t, "sha1")
+		// A blob has no commit to peel to; rev-parse <sha>^{commit} fails.
+		if err := os.WriteFile(filepath.Join(repo, "blob.txt"), []byte("not a commit\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		blob := gitRun(t, repo, "hash-object", "-w", "blob.txt")
+		hookRunTestEnv(t)
+		_, err := RunPrePushHook(context.Background(), HookRunOptions{
+			Context:   HookRunContextOptions{EnvRunID: "run-1"},
+			LedgerDir: t.TempDir(),
+			CWD:       repo,
+			Stdin:     hookRunTestStdin(tagLine("refs/heads/blob", blob)),
+		})
+		if err == nil {
+			t.Fatal("expected error peeling non-commit object")
+		}
+	})
 }

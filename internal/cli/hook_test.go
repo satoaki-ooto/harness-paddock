@@ -325,6 +325,59 @@ func TestHookCLICoreHooksPath(t *testing.T) {
 	})
 }
 
+func TestHookCLIEscapesPathsInTextOutput(t *testing.T) {
+	hookCLIEnv(t)
+	repo := gateCLIInitRepo(t, "sha1")
+	t.Chdir(repo)
+	// U+2028 LINE SEPARATOR is not unicode.IsGraphic, so escapeForTerminal
+	// rewrites it as "\u2028" while encoding/json emits the raw UTF-8 bytes —
+	// text and JSON output are distinguishable on this path.
+	hooksDir := filepath.Join(t.TempDir(), "bad\u2028hooks")
+	verdictGitRun(t, repo, "config", "core.hooksPath", hooksDir)
+	hookPath := filepath.Join(hooksDir, "pre-push")
+
+	assertEscaped := func(t *testing.T, label, stdout string) {
+		t.Helper()
+		if !strings.Contains(stdout, `\u2028`) {
+			t.Fatalf("%s output missing escaped path: %q", label, stdout)
+		}
+		if strings.Contains(stdout, "\u2028") {
+			t.Fatalf("%s output leaked raw U+2028: %q", label, stdout)
+		}
+	}
+
+	code, stdout, stderr := hookCLICapture(t, "", "install", "pre-push")
+	if code != 0 {
+		t.Fatalf("install exit = %d\nstderr:\n%s", code, stderr)
+	}
+	assertEscaped(t, "install", stdout)
+
+	code, stdout, stderr = hookCLICapture(t, "", "status", "pre-push")
+	if code != 0 {
+		t.Fatalf("status exit = %d\nstderr:\n%s", code, stderr)
+	}
+	assertEscaped(t, "status", stdout)
+
+	// --json keeps the raw path value untouched.
+	code, stdout, stderr = hookCLICapture(t, "", "status", "--json", "pre-push")
+	if code != 0 {
+		t.Fatalf("status --json exit = %d\nstderr:\n%s", code, stderr)
+	}
+	var st map[string]any
+	if err := json.Unmarshal([]byte(stdout), &st); err != nil {
+		t.Fatalf("status --json is not JSON: %v\n%s", err, stdout)
+	}
+	if st["path"] != hookPath {
+		t.Fatalf("status --json path = %v, want raw %q", st["path"], hookPath)
+	}
+
+	code, stdout, stderr = hookCLICapture(t, "", "uninstall", "pre-push")
+	if code != 0 {
+		t.Fatalf("uninstall exit = %d\nstderr:\n%s", code, stderr)
+	}
+	assertEscaped(t, "uninstall", stdout)
+}
+
 func TestHookCLIOutsideGitRepo(t *testing.T) {
 	hookCLIEnv(t)
 	t.Chdir(t.TempDir())
@@ -1305,6 +1358,53 @@ func TestHookBareRepoMultiRef(t *testing.T) {
 			}
 			if refs := hookBareRefs(t, f); strings.Contains(refs, "refs/heads/") {
 				t.Fatalf("remote must stay empty after aborted multi-ref push:\n%s", refs)
+			}
+		})
+	}
+}
+
+func TestHookBareRepoAnnotatedTag(t *testing.T) {
+	for _, format := range []string{"sha1", "sha256"} {
+		t.Run(format, func(t *testing.T) {
+			f := hookBareNewRepo(t, format)
+			hookBareInstall(t, f)
+			env := f.env.env(nil)
+			set := map[string]string{"PADDOCK_RUN_ID": "run-1"}
+
+			// The reviewed initial commit gets an annotated tag; git feeds
+			// the hook the tag OBJECT id as the local SHA on pre-push stdin,
+			// which must be peeled to the commit before the gate runs.
+			shaA := hookBareHeadSHA(t, f)
+			hookGit(t, f.work, env, "tag", "-a", "v-good", "-m", "release", shaA)
+			hookBareVerdict(t, f, "evt-tag-1", "run-1", "reviewer", shaA, "verified")
+
+			code, _, stderr := hookBarePush(t, f, set, "refs/tags/v-good")
+			if code != 0 {
+				t.Fatalf("reviewed tag push exit = %d, want 0\nstderr:\n%s", code, stderr)
+			}
+			if refs := hookBareRefs(t, f); !strings.Contains(refs, "refs/tags/v-good") {
+				t.Fatalf("remote missing refs/tags/v-good:\n%s", refs)
+			}
+
+			// A second, unreviewed commit gets its own annotated tag: the
+			// peeled commit has no verdict, so the push must abort.
+			hookBareCommit(t, f, "unreviewed")
+			shaB := hookBareHeadSHA(t, f)
+			hookGit(t, f.work, env, "tag", "-a", "v-bad", "-m", "release", shaB)
+
+			code, _, stderr = hookBarePush(t, f, set, "refs/tags/v-bad")
+			if code == 0 {
+				t.Fatalf("unreviewed tag push exit = 0, want gate failure\nstderr:\n%s", stderr)
+			}
+			if !strings.Contains(stderr, "gate check FAILED") {
+				t.Fatalf("stderr %q must report gate failure", stderr)
+			}
+			refs := hookBareRefs(t, f)
+			if !strings.Contains(refs, "refs/tags/v-good") {
+				t.Fatalf("reviewed tag lost after blocked push:\n%s", refs)
+			}
+			if strings.Contains(refs, "refs/tags/v-bad") {
+				t.Fatalf("unreviewed tag reached remote:\n%s", refs)
 			}
 		})
 	}

@@ -86,7 +86,7 @@ func runHookInstall(prog string, args []string, stdout, stderr io.Writer) int {
 		return hookErrorExit(prog, "install", err, stderr)
 	}
 	if st, serr := paddock.GetHookStatus(ctx, cwd, hookName); serr == nil {
-		fmt.Fprintf(stdout, "installed %s hook: %s\n", st.Hook, st.Path)
+		fmt.Fprintf(stdout, "installed %s hook: %s\n", st.Hook, escapeForTerminal(st.Path))
 	} else {
 		fmt.Fprintf(stdout, "installed %s hook\n", hookName)
 	}
@@ -105,7 +105,11 @@ func runHookUninstall(prog string, args []string, stdout, stderr io.Writer) int 
 	if err := paddock.UninstallHook(ctx, cwd, hookName); err != nil {
 		return hookErrorExit(prog, "uninstall", err, stderr)
 	}
-	fmt.Fprintf(stdout, "uninstalled %s hook\n", hookName)
+	if st, serr := paddock.GetHookStatus(ctx, cwd, hookName); serr == nil {
+		fmt.Fprintf(stdout, "uninstalled %s hook: %s\n", st.Hook, escapeForTerminal(st.Path))
+	} else {
+		fmt.Fprintf(stdout, "uninstalled %s hook\n", hookName)
+	}
 	return 0
 }
 
@@ -136,7 +140,7 @@ func writeHookStatus(w io.Writer, st paddock.HookStatus, asJSON bool) error {
 		return enc.Encode(st)
 	}
 	fmt.Fprintf(w, "hook=%s\npath=%s\nstatus=%s\nmanaged=%t\nexecutable=%t\n",
-		st.Hook, st.Path, st.Status, st.Managed, st.Executable)
+		st.Hook, escapeForTerminal(st.Path), st.Status, st.Managed, st.Executable)
 	return nil
 }
 
