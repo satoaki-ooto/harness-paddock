@@ -90,6 +90,9 @@ func TestResolvePaneContextOutsideHerdr(t *testing.T) {
 			if !strings.Contains(err.Error(), path) {
 				t.Fatalf("error %q must name consulted state path %s", err, path)
 			}
+			if !errors.Is(err, ErrOutsideHerdr) {
+				t.Fatalf("error %q must wrap ErrOutsideHerdr", err)
+			}
 		})
 	}
 }
@@ -107,6 +110,9 @@ func TestResolvePaneContextEmptyPaneID(t *testing.T) {
 	if !strings.Contains(err.Error(), path) {
 		t.Fatalf("error %q must name consulted state path %s", err, path)
 	}
+	if !errors.Is(err, ErrEmptyPaneID) {
+		t.Fatalf("error %q must wrap ErrEmptyPaneID", err)
+	}
 }
 
 func TestResolvePaneContextUntrackedPane(t *testing.T) {
@@ -120,6 +126,9 @@ func TestResolvePaneContextUntrackedPane(t *testing.T) {
 		if !strings.Contains(err.Error(), path) {
 			t.Fatalf("error %q must name consulted state path %s", err, path)
 		}
+		if !errors.Is(err, ErrPaneUntracked) {
+			t.Fatalf("error %q must wrap ErrPaneUntracked", err)
+		}
 	})
 	t.Run("agent-name entry ignored", func(t *testing.T) {
 		path := writeContextState(t, `{"by_agent_name": {"w1:p1": {"role": "coder", "terminal_id": "term-1"}}}`)
@@ -130,6 +139,9 @@ func TestResolvePaneContextUntrackedPane(t *testing.T) {
 		if !strings.Contains(err.Error(), "pane ID only") {
 			t.Fatalf("error %q should explain pane-ID-only lookup", err)
 		}
+		if !errors.Is(err, ErrPaneUntracked) {
+			t.Fatalf("error %q must wrap ErrPaneUntracked", err)
+		}
 	})
 	t.Run("different pane tracked", func(t *testing.T) {
 		path := writeContextState(t, `{"by_pane_id": {"w1:p9": {"role": "coder", "terminal_id": "term-9"}}}`)
@@ -139,6 +151,9 @@ func TestResolvePaneContextUntrackedPane(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), path) {
 			t.Fatalf("error %q must name consulted state path %s", err, path)
+		}
+		if !errors.Is(err, ErrPaneUntracked) {
+			t.Fatalf("error %q must wrap ErrPaneUntracked", err)
 		}
 	})
 }
@@ -171,6 +186,9 @@ func TestResolvePaneContextSnapshotError(t *testing.T) {
 	if !strings.Contains(err.Error(), path) {
 		t.Fatalf("error %q must name consulted state path %s", err, path)
 	}
+	if !errors.Is(err, ErrSnapshotFailed) {
+		t.Fatalf("error %q must wrap ErrSnapshotFailed", err)
+	}
 }
 
 func TestResolvePaneContextPaneAbsentFromSnapshot(t *testing.T) {
@@ -186,6 +204,9 @@ func TestResolvePaneContextPaneAbsentFromSnapshot(t *testing.T) {
 	if !strings.Contains(err.Error(), path) {
 		t.Fatalf("error %q must name consulted state path %s", err, path)
 	}
+	if !errors.Is(err, ErrPaneStale) {
+		t.Fatalf("error %q must wrap ErrPaneStale", err)
+	}
 }
 
 func TestResolvePaneContextMissingAnchor(t *testing.T) {
@@ -200,6 +221,9 @@ func TestResolvePaneContextMissingAnchor(t *testing.T) {
 		if !strings.Contains(err.Error(), "terminal_id") || !strings.Contains(err.Error(), path) {
 			t.Fatalf("error %q must mention terminal_id and state path %s", err, path)
 		}
+		if !errors.Is(err, ErrPaneStale) {
+			t.Fatalf("error %q must wrap ErrPaneStale", err)
+		}
 	})
 	t.Run("identity fields without anchor", func(t *testing.T) {
 		path := writeContextState(t, `{"by_pane_id": {"w1:p1": {"role": "coder", "run_id": "run-1", "attempt_id": "att-1"}}}`)
@@ -207,6 +231,9 @@ func TestResolvePaneContextMissingAnchor(t *testing.T) {
 		_, err := ResolvePaneContext(context.Background(), path, "w1:p1", fetch)
 		if err == nil {
 			t.Fatal("expected error for identity entry without anchor")
+		}
+		if !errors.Is(err, ErrPaneStale) {
+			t.Fatalf("error %q must wrap ErrPaneStale", err)
 		}
 	})
 }
@@ -222,6 +249,9 @@ func TestResolvePaneContextTerminalIDMismatch(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "stale identity") || !strings.Contains(err.Error(), path) {
 			t.Fatalf("error %q must be a stale-identity error naming %s", err, path)
+		}
+		if !errors.Is(err, ErrPaneStale) {
+			t.Fatalf("error %q must wrap ErrPaneStale", err)
 		}
 	}
 }
@@ -265,6 +295,9 @@ func TestResolvePaneContextCheckOrder(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "HERDR_ENV") {
 			t.Fatalf("expected HERDR_ENV error to win, got %v", err)
 		}
+		if !errors.Is(err, ErrOutsideHerdr) {
+			t.Fatalf("error %q must wrap ErrOutsideHerdr", err)
+		}
 	})
 	t.Run("untracked pane beats snapshot fetch", func(t *testing.T) {
 		t.Setenv("HERDR_ENV", "1")
@@ -275,6 +308,9 @@ func TestResolvePaneContextCheckOrder(t *testing.T) {
 		_, err := ResolvePaneContext(context.Background(), path, "w1:p1", fetch)
 		if err == nil || !strings.Contains(err.Error(), "not tracked") {
 			t.Fatalf("expected untracked-pane error, got %v", err)
+		}
+		if !errors.Is(err, ErrPaneUntracked) {
+			t.Fatalf("error %q must wrap ErrPaneUntracked", err)
 		}
 	})
 }
