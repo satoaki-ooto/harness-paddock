@@ -47,13 +47,17 @@ Base:    pdk spawn / worktree (wt) / Role TOML / placement primitives (existing)
 
 ## Active Design & Phased Foundation
 
-### Phase 2: Shared Ledger, Join Gates & External Guardrail Evaluator (Planned)
+### Phase 2a: Shared Event Ledger, Join Gates & Project Memory (Design Ready)
 - **Pillar 3 — Shared Event Ledger, Review Gates & Project Memory** *(unifies former Candidates #5 and #8)*:
-  - Append-only event ledger (one file per event with atomic rename, avoiding concurrent read-modify-write contention on `state.json` during parallel spawns) keyed by `run_id` / `wi_id` / `attempt_id`.
-  - Separates **facts** (provenance-tagged `reviewer` PASS/FAIL verdicts bound to git commit SHA, mode of origin run) from **derived memory** (deferred nits, tech-lead micro-decisions, cross-phase handoff notes). Join gates evaluate strictly on facts.
+  - Append-only event ledger under XDG state (`<repo-key>/runs/<run_id>/events/`, one file per event with atomic rename, avoiding concurrent read-modify-write contention on `state.json` during parallel spawns) with canonical `git-common-dir` `<repo-key>` normalization across normal repos, linked worktrees, and bare repos.
+  - Strictly separates **facts** (`kind: "verdict"`, `provenance: "verified"|"asserted"` via `pdk context` under `HERDR_ENV=1`, `SetRole` anchor-clearing on role change, bound to normalized git commit SHA (SHA-1 40-hex or SHA-256 64-hex) and `origin_mode`) from **derived memory** (`kind: "memory"`: `decision`, `nit`, `handoff`).
+  - Deterministic Join Gate evaluator (`pdk gate check` evaluating `verified` `fleet` verdicts by default with `--allow-asserted` for offline/CI, plus flat workflow `gate_<name>` frontmatter declarations) and opt-in `git pre-push` hook (`pdk hook`), split into 5 verifiable Stages and exposing a stable read-only contract (`pdk gate check --json`, exit codes `0`/`3`/`1`/`2`, `LoadRunEvents`/`EvaluateGate`) for Phase 2b.
+  - Design Doc: [docs/design/2026-12-13-shared-ledger-and-join-gates.md](design/2026-12-13-shared-ledger-and-join-gates.md)
+
+### Phase 2b: Capability Contract & External Guardrail Evaluator (Planned)
 - **Pillar 4 — Capability Contract & External Guardrail Evaluator** *(evolves former Candidate #3)*:
   - Per-kind capability table (auto-prompt support, hook support, read-only enforceability, sandbox compatibility) checked against role/slot requirements at `pdk spawn`.
-  - Thin CLI-specific hook adapters that forward normalized actions to a single deterministic evaluator in `paddock` (`pdk guard`), paired with resource-side enforcement (`git hooks`, worktree isolation, OS sandboxing such as `nono`).
+  - Thin CLI-specific hook adapters that forward normalized actions to a single deterministic evaluator in `paddock` (`pdk guard`, using lightweight local `$HERDR_PANE_ID` + `state.json` reads for high-frequency hooks and consuming Phase 2a's read-only gate contract), paired with resource-side enforcement (`git hooks`, worktree isolation, OS sandboxing such as `nono`).
 
 ### Phase 3: Report Protocol, Monitoring & Swarm Sub-Runs (Planned)
 - **Pillar 2 — Report Protocol & Exception Monitoring** *(evolves former Candidate #4 `paddock-check`)*:
