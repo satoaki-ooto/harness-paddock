@@ -8,6 +8,8 @@ slot_researcher = "researcher"
 slot_coder = "coder"
 slot_reviewer = "reviewer"
 slot_coordinator = "coordinator"
+gate_integrate = ["reviewer:pass"]
+gate_push = ["reviewer:pass"]
 +++
 
 # issue-to-pr — Commander Overview
@@ -19,8 +21,8 @@ End-to-end `Issue -> OpenSpec Change -> parallel implementation -> PR` workflow 
 1. **B0 — Commander (root repo, base branch)**: Read Issue #N and its Design Doc, verify an observable `Done when` exists (stop and return to the human/Issue if missing), and create the base branch.
 2. **B1 — planner**: Author `openspec/changes/<N>-<slug>/` (`proposal.md`, `specs/<cap>/spec.md` with WHEN/THEN scenarios, `tasks.md` where every task carries a runnable `検証:` line). `tech-lead` locks `design.md` (`Inherited decisions`, `Decisions`, `Risks / Trade-offs`, `Escalation`) and disjoint WI file boundaries when contracts or parallel splits are needed; `researcher` answers one factual question per `/ask` session. `reviewer` gates `openspec validate --strict`, Done-when ↔ Scenario coverage, Escalations, and WI split safety. On PASS, commit the artifacts on the base branch, then close planner and proceed without extra approval.
 3. **B2 — parallel implementation**: Create per-WI worktrees branched from the committed spec commit. Each `coder` implements one WI, runs the task's `検証:` plus `mise run ci`, and makes a clean local commit — never editing `tasks.md`. Each WI gets a mandatory read-only `reviewer` PASS before integration; FAIL or accepted nits loop back to the coder and re-review.
-4. **B2-Integrate**: The base-branch Commander or a dedicated integration `coder` (never a per-WI coder) integrates WI commits into the base-branch worktree (ff / cherry-pick / merge), marks `tasks.md` `[x]`, verifies every Done-when item and `mise run ci`, runs `openspec archive <name> -y` as a separate `chore(openspec): archive <name>` commit, and passes the mandatory final `reviewer` gate over `main..HEAD` (code + Done-when evidence + archive commit + `openspec/specs/` diff); the integration `coder` also wires cross-WI seams and E2E when needed.
-5. **B3 — coordinator**: `/pr-create` — verify preconditions (`all_done`, no open Escalation, archive commit present), `git push`, `gh pr create` (`Closes #N`, `Change`, `Verification`, `Archive`), watch CI and AI bot reviews (e.g., Devin Review, Kilo Code Review), triage every thread, and merge only when authorized and fully settled.
+4. **B2-Integrate**: The base-branch Commander or a dedicated integration `coder` (never a per-WI coder) integrates WI commits into the base-branch worktree (ff / cherry-pick / merge), marks `tasks.md` `[x]`, verifies every Done-when item and `mise run ci`, runs `openspec archive <name> -y` as a separate `chore(openspec): archive <name>` commit, and passes the mandatory final `reviewer` gate over `main..HEAD` (code + Done-when evidence + archive commit + `openspec/specs/` diff); the integration `coder` also wires cross-WI seams and E2E when needed. Before handoff to B3, verify the integrate join gate `pdk gate check --run <run_id> --sha <sha> --workflow issue-to-pr --gate integrate` exits `0`, where `<sha>` is the exact final reviewed `HEAD` commit SHA after the archive commit and final reviewer PASS — it requires a `verified` `reviewer:pass` verdict bound to that SHA.
+5. **B3 — coordinator**: `/pr-create` — verify preconditions (`all_done`, no open Escalation, archive commit present), `git push`, `gh pr create` (`Closes #N`, `Change`, `Verification`, `Archive`), watch CI and AI bot reviews (e.g., Devin Review, Kilo Code Review), triage every thread, and merge only when authorized and fully settled. Before `git push`, verify the push join gate `pdk gate check --run <run_id> --sha HEAD --workflow issue-to-pr --gate push` exits `0` (opt-in `pdk hook install pre-push` enforces the same check automatically), and review `pdk memory list --run <run_id>` for deferred nits/decisions to carry into the PR body and downstream Issue follow-ups.
 
 ## Guardrails (all slots)
 
@@ -31,6 +33,7 @@ End-to-end `Issue -> OpenSpec Change -> parallel implementation -> PR` workflow 
 - Archive inside the PR before the final reviewer PASS, as its own `chore(openspec): archive <name>` commit.
 - Never auto-approve `blocked` prompts — surface the visible screen and wait for explicit human approval.
 - `git push` beyond the workflow flow, `gh pr merge`, `wt remove`, and cleanup run only with explicit human authorization.
+- Commander handoff precondition: before sending a re-review to `reviewer` or handing off to `coder` or `coordinator`, confirm the upstream agent has settled (`idle`/`done`), read its output via `herdr agent read`, and verified the actual on-disk files / `git diff` / commit SHA match what the downstream prompt claims.
 
 ## for: planner
 
@@ -45,6 +48,7 @@ End-to-end `Issue -> OpenSpec Change -> parallel implementation -> PR` workflow 
 - Read-only: author and lock `design.md` (`Inherited decisions`, `Decisions`, `Risks / Trade-offs`, `Escalation`), lock API/error/file-boundary contracts for parallel WIs, and resolve PR/bot escalations with evidence.
 - Delegate single factual questions to `researcher` (`/ask`, 1 question = 1 session) and keep verdicts `CONFIRMED / WRONG / PARTIAL`.
 - On a Design Doc `Revisit trigger` hit, record it under `Escalation` and stop — implementation must not proceed until the human reopens the Design Doc `Key decisions`.
+- Persist mid-phase micro-decisions with `pdk memory add --type decision --body "..." [--ref <file:line>]` so downstream phases and the PR body can pick them up via `pdk memory list --run <run_id>`.
 
 ## for: researcher
 
@@ -59,11 +63,14 @@ End-to-end `Issue -> OpenSpec Change -> parallel implementation -> PR` workflow 
 - During parallel WIs never edit `tasks.md` — checkbox updates happen once during B2 integration on the base branch — and stay inside the assigned WI file boundaries.
 - No `git push`, `gh pr`, merge, or worktree removal; the coordinator owns delivery.
 - Every fix commit re-enters the mandatory reviewer gate; keep `openspec/specs/` in sync when a fix changes spec'd behavior.
+- Optionally record non-obvious implementation handoff notes with `pdk memory add --type handoff --body "..."`.
 
 ## for: reviewer
 
 - Gate-scoped lifecycle: close after PASS; strictly read-only — no git/PR mutations.
 - Review OpenSpec artifacts before they are committed (`openspec validate --strict`, Done-when ↔ Scenario coverage, Escalations, WI file-boundary safety), each WI diff, fix commits, and the final integrated + archive commits; bind the pre-commit artifact verdict to the base-branch HEAD SHA plus the reviewed uncommitted `openspec/changes/<N>-<slug>/` diff, and every other verdict to the commit SHA reviewed.
+- Record every verdict in the run ledger with `pdk verdict record --sha <sha> --result pass|fail --target wi|spec|final --summary "..."` (`--sha` accepts `HEAD` or a lowercase hex SHA prefix). Run inside the spawned pane this binds `provenance: "verified"` to the pane's `run_id`/`role`; use `--target spec --sha HEAD` for the pre-commit B1 artifact review and the reviewed commit SHA for WI/final verdicts.
+- Persist deferred non-blocking nits with `pdk memory add --type nit --body "..." [--ref <file:line>]` so they survive pane closure and surface via `pdk memory list --run <run_id>`.
 - Emit PASS / FAIL with findings; FAIL verdicts and accepted nits loop back to the responsible role and are re-reviewed after fixes.
 
 ## for: coordinator
@@ -71,5 +78,6 @@ End-to-end `Issue -> OpenSpec Change -> parallel implementation -> PR` workflow 
 - PR-scoped lifecycle: keep alive from push through merge; delivery via `/pr-create` only — verify preconditions (`all_done`, no open Escalation, archive commit present), `git push`, `gh pr create` (`Closes #N`, `Change`, `Verification`, `Archive`).
 - Watch CI and all AI bot reviews (e.g., Devin Review, Kilo Code Review); verify every bot claim against source code, `openspec/specs/`, and the Design Doc before acting — reply with evidence and resolve false positives.
 - Triage: simple bug → coder fix in a dedicated worktree branched from the current PR-branch HEAD + `mise run ci` + local commit; after reviewer PASS, the Commander fast-forwards the PR branch to that exact reviewed SHA (`git merge --ff-only <sha>`) before the coordinator pushes — if fast-forward is impossible, the coder rebases onto the PR-branch HEAD and the new SHA is re-reviewed; tech/spec question → tech-lead decision; spec change → update `openspec/specs/` inside the fix commit.
+- Before `git push`, verify `pdk gate check --run <run_id> --sha HEAD --workflow issue-to-pr --gate push` exits `0`; check `pdk memory list --run <run_id>` for deferred nits/decisions to include in the PR body and downstream Issue follow-ups; `pdk hook install pre-push` (opt-in) enforces the push gate automatically.
 - Every fix commit gets a mandatory reviewer re-review PASS before the next push.
 - Never merge until ALL CI checks AND all AI bot reviews have settled and 0 unresolved review threads remain; merge only with explicit human authorization.

@@ -21,7 +21,14 @@ Informal backlog and future direction for `harness-paddock` (`pdk` / `pdkctl`). 
   - Stage 2: Issue #23 (Merged in PR #27)
   - Stage 3: Issue #24 (Merged in PR #32)
   - Stage 4: Issue #25 (Merged in PR #31)
-  - Stage 5: Issue #26
+  - Stage 5: Issue #26 (Merged in PR #34)
+- **Shared Event Ledger, Join Gates & Project Memory (Phase 2a)**: Append-only event ledger under XDG state (`<repo-key>/runs/<run_id>/events/`, one file per event with atomic rename, avoiding concurrent read-modify-write contention on `state.json` during parallel spawns) with canonical `git-common-dir` `<repo-key>` normalization across normal repos, linked worktrees, and bare repos; strict separation of **facts** (`kind: "verdict"` with two distinct provenance paths — `provenance: "verified"` via `ResolvePaneContext`/`pdk context` under `HERDR_ENV=1`, where untracked or stale Herdr panes fail closed rather than falling back, vs `provenance: "asserted"` only when `HERDR_ENV != 1` outside Herdr, requiring explicit `--run`/`--role`; `SetRole` `terminal_id` anchor-clearing on role change, normalized SHA-1/SHA-256 commit SHA binding, `origin_mode`) from **derived memory** (`kind: "memory"`: `decision`, `nit`, `handoff` via `pdk memory add|list`); deterministic Join Gate evaluator (`pdk gate check`, exit codes `0`/`3`/`1`/`2`, flat workflow `gate_<name>` frontmatter declarations, `--require`/`--allow-asserted` precedence, stable read-only contract `LoadRunEvents`/`EvaluateGate` for Phase 2b) and opt-in `git pre-push` hook (`pdk hook install|uninstall|status|run`); starter workflow `gate_integrate`/`gate_push` declarations, docs/skill sync, and live `HERDR_ENV=1` E2E verification.
+  - Design Doc: [docs/design/2026-12-13-shared-ledger-and-join-gates.md](design/2026-12-13-shared-ledger-and-join-gates.md) (PR #35)
+  - Stage 1: Issue #36 (Merged in PR #41)
+  - Stage 2: Issue #37 (Merged in PR #43)
+  - Stage 3: Issue #38 (Merged in PR #46)
+  - Stage 4: Issue #39 (Merged in PR #50)
+  - Stage 5: Issue #40
 
 ## Architecture Direction: Heterogeneous Fleet & Swarm Foundation
 
@@ -46,13 +53,6 @@ Base:    pdk spawn / worktree (wt) / Role TOML / placement primitives (existing)
 - **Threat model**: Guardrails prevent accidental drift and skipped checks, not adversarial bypass.
 
 ## Active Design & Phased Foundation
-
-### Phase 2a: Shared Event Ledger, Join Gates & Project Memory (Design Ready)
-- **Pillar 3 — Shared Event Ledger, Review Gates & Project Memory** *(unifies former Candidates #5 and #8)*:
-  - Append-only event ledger under XDG state (`<repo-key>/runs/<run_id>/events/`, one file per event with atomic rename, avoiding concurrent read-modify-write contention on `state.json` during parallel spawns) with canonical `git-common-dir` `<repo-key>` normalization across normal repos, linked worktrees, and bare repos.
-  - Strictly separates **facts** (`kind: "verdict"`, `provenance: "verified"|"asserted"` via `pdk context` under `HERDR_ENV=1`, `SetRole` anchor-clearing on role change, bound to normalized git commit SHA (SHA-1 40-hex or SHA-256 64-hex) and `origin_mode`) from **derived memory** (`kind: "memory"`: `decision`, `nit`, `handoff`).
-  - Deterministic Join Gate evaluator (`pdk gate check` evaluating `verified` `fleet` verdicts by default with `--allow-asserted` for offline/CI, plus flat workflow `gate_<name>` frontmatter declarations) and opt-in `git pre-push` hook (`pdk hook`), split into 5 verifiable Stages and exposing a stable read-only contract (`pdk gate check --json`, exit codes `0`/`3`/`1`/`2`, `LoadRunEvents`/`EvaluateGate`) for Phase 2b.
-  - Design Doc: [docs/design/2026-12-13-shared-ledger-and-join-gates.md](design/2026-12-13-shared-ledger-and-join-gates.md)
 
 ### Phase 2b: Capability Contract & External Guardrail Evaluator (Planned)
 - **Pillar 4 — Capability Contract & External Guardrail Evaluator** *(evolves former Candidate #3)*:
