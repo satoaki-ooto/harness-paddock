@@ -2,6 +2,7 @@ package paddock
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 )
@@ -22,6 +23,18 @@ type PaneContext struct {
 	Mode       string `json:"mode,omitempty"`
 }
 
+// Sentinel errors classifying ResolvePaneContext failures so callers (e.g.
+// the pre-push hook) can distinguish failure modes via errors.Is without
+// parsing message text. Each wraps the corresponding existing error return;
+// the check order, message text, and success contract are unchanged.
+var (
+	ErrOutsideHerdr   = errors.New("not running inside Herdr")
+	ErrEmptyPaneID    = errors.New("HERDR_PANE_ID is not set")
+	ErrPaneUntracked  = errors.New("pane is not tracked")
+	ErrSnapshotFailed = errors.New("fetch live snapshot failed")
+	ErrPaneStale      = errors.New("stale identity")
+)
+
 // ResolvePaneContext resolves paneID's recorded identity from the state file
 // at statePath (an empty statePath resolves via DefaultStatePath). It fails
 // closed: the recorded terminal_id anchor must be present and match the live
@@ -34,10 +47,10 @@ func ResolvePaneContext(ctx context.Context, statePath, paneID string, fetchSnap
 		statePath = DefaultStatePath()
 	}
 	if os.Getenv("HERDR_ENV") != "1" {
-		return PaneContext{}, fmt.Errorf("not running inside Herdr (HERDR_ENV != 1); consulted state file: %s", statePath)
+		return PaneContext{}, fmt.Errorf("%w (HERDR_ENV != 1); consulted state file: %s", ErrOutsideHerdr, statePath)
 	}
 	if paneID == "" {
-		return PaneContext{}, fmt.Errorf("HERDR_PANE_ID is not set; consulted state file: %s", statePath)
+		return PaneContext{}, fmt.Errorf("%w; consulted state file: %s", ErrEmptyPaneID, statePath)
 	}
 	st, err := LoadState(statePath)
 	if err != nil {
@@ -46,13 +59,13 @@ func ResolvePaneContext(ctx context.Context, statePath, paneID string, fetchSnap
 	meta, ok := st.ByPaneID[paneID]
 	if !ok {
 		if _, named := st.ByAgentName[paneID]; named {
-			return PaneContext{}, fmt.Errorf("pane %s matches an agent-name entry in state file %s, but context resolves by pane ID only", paneID, statePath)
+			return PaneContext{}, fmt.Errorf("%w: pane %s matches an agent-name entry in state file %s, but context resolves by pane ID only", ErrPaneUntracked, paneID, statePath)
 		}
-		return PaneContext{}, fmt.Errorf("pane %s is not tracked in state file %s", paneID, statePath)
+		return PaneContext{}, fmt.Errorf("%w: pane %s is not tracked in state file %s", ErrPaneUntracked, paneID, statePath)
 	}
 	snap, err := fetchSnapshot(ctx)
 	if err != nil {
-		return PaneContext{}, fmt.Errorf("fetch live snapshot for pane %s (state file %s): %w", paneID, statePath, err)
+		return PaneContext{}, fmt.Errorf("%w for pane %s (state file %s): %w", ErrSnapshotFailed, paneID, statePath, err)
 	}
 	var live *Pane
 	for i := range snap.Panes {
@@ -62,13 +75,13 @@ func ResolvePaneContext(ctx context.Context, statePath, paneID string, fetchSnap
 		}
 	}
 	if live == nil {
-		return PaneContext{}, fmt.Errorf("pane %s not found in live Herdr snapshot (state file %s)", paneID, statePath)
+		return PaneContext{}, fmt.Errorf("%w: pane %s not found in live Herdr snapshot (state file %s)", ErrPaneStale, paneID, statePath)
 	}
 	if meta.TerminalID == "" {
-		return PaneContext{}, fmt.Errorf("stale identity: pane %s in state file %s has no recorded terminal_id", paneID, statePath)
+		return PaneContext{}, fmt.Errorf("%w: pane %s in state file %s has no recorded terminal_id", ErrPaneStale, paneID, statePath)
 	}
 	if meta.TerminalID != live.TerminalID {
-		return PaneContext{}, fmt.Errorf("stale identity: recorded terminal_id %q for pane %s does not match live %q (state file %s)", meta.TerminalID, paneID, live.TerminalID, statePath)
+		return PaneContext{}, fmt.Errorf("%w: recorded terminal_id %q for pane %s does not match live %q (state file %s)", ErrPaneStale, meta.TerminalID, paneID, live.TerminalID, statePath)
 	}
 	return PaneContext{
 		PaneID:     paneID,

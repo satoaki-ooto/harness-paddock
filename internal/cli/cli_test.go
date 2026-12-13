@@ -228,6 +228,26 @@ func TestGateSubcommandDispatch(t *testing.T) {
 	}
 }
 
+func TestHookSubcommandDispatch(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run("pdk", []string{"hook"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("pdk hook exit code = %d, want 0\nstderr:\n%s", code, stderr.String())
+	}
+	for _, want := range []string{"hook install", "hook status", "hook uninstall", "hook run"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("pdk hook usage missing %q:\n%s", want, stdout.String())
+		}
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = Run("pdk", []string{"hook", "bogus"}, &stdout, &stderr)
+	if code != 2 {
+		t.Fatalf("pdk hook bogus exit code = %d, want 2\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestMemorySubcommandDispatch(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := Run("pdk", []string{"memory"}, &stdout, &stderr)
