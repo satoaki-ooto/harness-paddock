@@ -134,10 +134,12 @@ func TestMemoryCLIInputErrors(t *testing.T) {
 		{"add invalid type", []string{"add", "--type", "bug", "--body", "note", "--run", "run-1", "--ledger-dir", ledgerDir}},
 		{"add missing body", []string{"add", "--type", "nit", "--run", "run-1", "--ledger-dir", ledgerDir}},
 		{"add whitespace body", []string{"add", "--type", "nit", "--body", "   ", "--run", "run-1", "--ledger-dir", ledgerDir}},
+		{"add non-utf8 body", []string{"add", "--type", "nit", "--body", "bad\xffbody", "--run", "run-1", "--ledger-dir", ledgerDir}},
 		{"add invalid run", []string{"add", "--type", "nit", "--body", "note", "--run", "Bad Run", "--ledger-dir", ledgerDir}},
 		{"add invalid wi", []string{"add", "--type", "nit", "--body", "note", "--run", "run-1", "--wi", "wi 1", "--ledger-dir", ledgerDir}},
 		{"add invalid mode", []string{"add", "--type", "nit", "--body", "note", "--run", "run-1", "--mode", "bogus", "--ledger-dir", ledgerDir}},
 		{"add empty ref", []string{"add", "--type", "nit", "--body", "note", "--run", "run-1", "--ref", "", "--ledger-dir", ledgerDir}},
+		{"add non-utf8 ref", []string{"add", "--type", "nit", "--body", "note", "--run", "run-1", "--ref", "bad\xffref", "--ledger-dir", ledgerDir}},
 		{"add missing run", []string{"add", "--type", "nit", "--body", "note", "--ledger-dir", ledgerDir}},
 		{"add extra arg", []string{"add", "--type", "nit", "--body", "note", "--run", "run-1", "--ledger-dir", ledgerDir, "extra"}},
 		{"list invalid type", []string{"list", "--type", "bug", "--ledger-dir", ledgerDir}},
@@ -156,6 +158,32 @@ func TestMemoryCLIInputErrors(t *testing.T) {
 				t.Fatalf("args %v: expected empty stdout, got:\n%s", tt.args, stdout)
 			}
 		})
+	}
+}
+
+func TestMemoryCLIListEscapesActorRole(t *testing.T) {
+	repo := verdictInitRepo(t)
+	t.Chdir(repo)
+	t.Setenv("HERDR_ENV", "")
+	ledgerDir := t.TempDir()
+
+	code, stdout, stderr := runMemoryCapture(t,
+		"add", "--type", "nit", "--body", "note",
+		"--run", "run-1", "--role", "bad\x01role\x7f",
+		"--ledger-dir", ledgerDir)
+	if code != 0 {
+		t.Fatalf("add exit code = %d, stderr:\n%s", code, stderr)
+	}
+
+	code, stdout, stderr = runMemoryCapture(t, "list", "--run", "run-1", "--ledger-dir", ledgerDir)
+	if code != 0 {
+		t.Fatalf("list exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if strings.Contains(stdout, "\x01") || strings.Contains(stdout, "\x7f") {
+		t.Fatalf("text output leaked raw control characters:\n%q", stdout)
+	}
+	if !strings.Contains(stdout, `bad\x01role\x7f`) {
+		t.Fatalf("text output missing escaped actor role:\n%q", stdout)
 	}
 }
 

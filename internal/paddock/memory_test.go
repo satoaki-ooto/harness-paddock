@@ -147,12 +147,14 @@ func TestAddMemoryInputValidation(t *testing.T) {
 		{"invalid type", func(r *MemoryAddRequest) { r.Type = "bug" }},
 		{"empty body", func(r *MemoryAddRequest) { r.Body = "" }},
 		{"whitespace body", func(r *MemoryAddRequest) { r.Body = "  \n\t " }},
+		{"non-utf8 body", func(r *MemoryAddRequest) { r.Body = "bad\xffbody" }},
 		{"invalid run", func(r *MemoryAddRequest) { r.RunID = "Bad Run" }},
 		{"invalid wi", func(r *MemoryAddRequest) { r.WorkItemID = "wi 1" }},
 		{"invalid mode", func(r *MemoryAddRequest) { r.Mode = "bogus" }},
 		{"empty ref", func(r *MemoryAddRequest) { r.Refs = []string{""} }},
 		{"long ref", func(r *MemoryAddRequest) { r.Refs = []string{strings.Repeat("a", 257)} }},
 		{"control-char ref", func(r *MemoryAddRequest) { r.Refs = []string{"bad\x01ref"} }},
+		{"non-utf8 ref", func(r *MemoryAddRequest) { r.Refs = []string{"bad\xffref"} }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

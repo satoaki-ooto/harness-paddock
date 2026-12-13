@@ -27,9 +27,12 @@ func ResolveRepoKey(ctx context.Context, dir string) (string, error) {
 // ResolveRepoKeyOrCWD resolves the canonical "<repo-key>" like
 // ResolveRepoKey, but falls back to a key derived from the symlink-resolved
 // absolute working directory when dir is simply not inside a git repository.
-// The fallback applies only to git's "not a git repository" failure with a
-// live context; every other error (corrupt .git, dubious ownership, missing
-// git binary, cancelled ctx, symlink resolution failure) is returned as-is.
+// The fallback applies only to git's "not a git repository (or any of the
+// parent directories)" discovery failure with a live context and no
+// GIT_DIR override; every other error (corrupt .git, dangling .git gitfile,
+// invalid GIT_DIR, dubious ownership, missing git binary, cancelled ctx,
+// symlink resolution failure) is returned as-is so a misconfigured git
+// environment never silently degrades to a cwd-derived key.
 func ResolveRepoKeyOrCWD(ctx context.Context, dir string) (string, error) {
 	if dir == "" {
 		dir = "."
@@ -38,7 +41,8 @@ func ResolveRepoKeyOrCWD(ctx context.Context, dir string) (string, error) {
 	if err == nil {
 		return key, nil
 	}
-	if ctx.Err() != nil || !strings.Contains(strings.ToLower(err.Error()), "not a git repository") {
+	if ctx.Err() != nil || os.Getenv("GIT_DIR") != "" ||
+		!strings.Contains(strings.ToLower(err.Error()), "not a git repository (or any") {
 		return "", err
 	}
 	absDir, err := filepath.Abs(dir)

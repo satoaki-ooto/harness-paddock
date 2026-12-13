@@ -406,6 +406,53 @@ func TestResolveRepoKeyOrCWDErrors(t *testing.T) {
 		}
 	})
 
+	t.Run("dangling gitfile does not fall back", func(t *testing.T) {
+		dir := t.TempDir()
+		ceilingGitDiscovery(t, dir)
+		gitdir := filepath.Join(t.TempDir(), "missing-git-dir")
+		if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: "+gitdir+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ResolveRepoKeyOrCWD(ctx, dir); err == nil {
+			t.Fatal("ResolveRepoKeyOrCWD fell back on a dangling .git gitfile")
+		} else if !strings.Contains(err.Error(), "not a git repository") {
+			t.Fatalf("error %q does not surface git's dangling-gitfile diagnostic", err)
+		}
+	})
+
+	t.Run("gitfile pointing at non-repo dir does not fall back", func(t *testing.T) {
+		dir := t.TempDir()
+		ceilingGitDiscovery(t, dir)
+		target := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: "+target+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ResolveRepoKeyOrCWD(ctx, dir); err == nil {
+			t.Fatal("ResolveRepoKeyOrCWD fell back on a .git gitfile targeting a non-repo dir")
+		}
+	})
+
+	t.Run("invalid GIT_DIR does not fall back", func(t *testing.T) {
+		dir := t.TempDir()
+		ceilingGitDiscovery(t, dir)
+		t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "not-a-repo"))
+		if _, err := ResolveRepoKeyOrCWD(ctx, dir); err == nil {
+			t.Fatal("ResolveRepoKeyOrCWD fell back with an invalid GIT_DIR")
+		}
+	})
+
+	t.Run("GIT_DIR suppresses fallback even on discovery message", func(t *testing.T) {
+		dir := t.TempDir()
+		ceilingGitDiscovery(t, dir)
+		t.Setenv("GIT_DIR", "/nonexistent-git-dir")
+		stubRepoKeyGitCmd(t, func(context.Context, string, ...string) ([]byte, error) {
+			return nil, fmt.Errorf("git: exit status 128: fatal: not a git repository (or any of the parent directories): .git")
+		})
+		if _, err := ResolveRepoKeyOrCWD(ctx, dir); err == nil {
+			t.Fatal("ResolveRepoKeyOrCWD fell back despite GIT_DIR being set")
+		}
+	})
+
 	t.Run("cancelled context does not fall back", func(t *testing.T) {
 		dir := t.TempDir()
 		ceilingGitDiscovery(t, dir)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode/utf8"
 )
 
 // MemoryAddRequest carries the `pdk memory add` flags. Empty string means
@@ -129,6 +130,9 @@ func validateMemoryAddInput(req MemoryAddRequest) error {
 	if strings.TrimSpace(req.Body) == "" {
 		return fmt.Errorf("%w: --body must not be empty", ErrInvalidInput)
 	}
+	if !utf8.ValidString(req.Body) {
+		return fmt.Errorf("%w: --body must be valid UTF-8", ErrInvalidInput)
+	}
 	if req.RunID != "" {
 		if err := ValidateIdentifier(req.RunID); err != nil {
 			return fmt.Errorf("%w: --run: %v", ErrInvalidInput, err)
@@ -143,6 +147,9 @@ func validateMemoryAddInput(req MemoryAddRequest) error {
 		return fmt.Errorf("%w: --mode must be \"fleet\" or \"swarm\", got %q", ErrInvalidInput, req.Mode)
 	}
 	for _, ref := range req.Refs {
+		if !utf8.ValidString(ref) {
+			return fmt.Errorf("%w: --ref must be valid UTF-8", ErrInvalidInput)
+		}
 		if err := validateRef(ref); err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalidInput, err)
 		}

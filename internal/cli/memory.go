@@ -170,7 +170,7 @@ func writeMemoryList(w io.Writer, events []paddock.Event, asJSON bool) error {
 			ev.MemoryType,
 			ev.RunID,
 			dashIfEmpty(ev.WorkItemID),
-			dashIfEmpty(ev.ActorRole),
+			dashIfEmpty(escapeForTerminal(ev.ActorRole)),
 			escapeForTerminal(ev.Body),
 			dashIfEmpty(escapeForTerminal(strings.Join(ev.Refs, ","))),
 			ev.EventID,
