@@ -189,10 +189,10 @@ func resolveVerdictProvenance(ctx context.Context, req VerdictRecordRequest, fet
 func resolveVerifiedVerdict(ctx context.Context, req VerdictRecordRequest, fetchSnapshot func(context.Context) (Snapshot, error)) (Event, error) {
 	pc, err := ResolvePaneContext(ctx, req.StateFile, req.PaneID, fetchSnapshot)
 	if err != nil {
-		return Event{}, fmt.Errorf("cannot record verified verdict (run `pdk spawn --slot reviewer --run <id>` first): %w", err)
+		return Event{}, fmt.Errorf("cannot record verified verdict (run `pdk spawn --workflow <name> --slot reviewer --run <id>` first): %w", err)
 	}
 	if pc.RunID == "" || pc.Role == "" {
-		return Event{}, fmt.Errorf("pane %s has no verified run_id/role identity; spawn a reviewer pane via `pdk spawn --slot reviewer --run <id>`", pc.PaneID)
+		return Event{}, fmt.Errorf("pane %s has no verified run_id/role identity; spawn a reviewer pane via `pdk spawn --workflow <name> --slot reviewer --run <id>`", pc.PaneID)
 	}
 	for _, c := range []struct {
 		flag string

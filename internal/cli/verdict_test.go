@@ -376,6 +376,31 @@ func TestVerdictCLIInputErrors(t *testing.T) {
 	}
 }
 
+func TestVerdictCLIExtraArgs(t *testing.T) {
+	repo := verdictInitRepo(t)
+	t.Chdir(repo)
+	t.Setenv("HERDR_ENV", "")
+	ledgerDir := t.TempDir()
+
+	// Extra positional arguments must not be silently ignored: an unquoted
+	// multi-word --summary leaves stray args that have to fail with exit 2.
+	for _, args := range [][]string{
+		{"record", "--sha", "HEAD", "--result", "pass", "--run", "run-1", "--role", "reviewer",
+			"--summary", "two", "words", "stray", "--ledger-dir", ledgerDir},
+		{"record", "--sha", "HEAD", "--result", "pass", "--run", "run-1", "--role", "reviewer",
+			"--ledger-dir", ledgerDir, "extra"},
+		{"list", "--run", "run-1", "--ledger-dir", ledgerDir, "extra"},
+	} {
+		code, stdout, stderr := runVerdictCapture(t, args...)
+		if code != 2 {
+			t.Fatalf("args %v: exit code = %d, want 2\nstdout:\n%s\nstderr:\n%s", args, code, stdout, stderr)
+		}
+		if !strings.Contains(stderr, "unexpected argument") {
+			t.Fatalf("args %v: stderr %q must report the unexpected argument", args, stderr)
+		}
+	}
+}
+
 func TestVerdictCLIListDeterministic(t *testing.T) {
 	repo := verdictInitRepo(t)
 	t.Chdir(repo)

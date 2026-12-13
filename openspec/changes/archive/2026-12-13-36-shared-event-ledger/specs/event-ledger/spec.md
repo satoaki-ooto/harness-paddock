@@ -41,7 +41,7 @@ The system SHALL persist ledger events as immutable 1-file-per-event JSON files 
 - **THEN** dotfiles and `.tmp` files are skipped without error, while any corrupt `.json` event file causes the read to fail with exit code `1`
 
 ### Requirement: Shared SHA-1 and SHA-256 commit SHA normalization
-The system SHALL normalize commit references (`HEAD`, abbreviated SHAs, and full SHAs) to full lowercase hexadecimal commit SHAs matching the repository's git object format (`40` hex chars for SHA-1, `64` hex chars for SHA-256), while rejecting option-like inputs, non-commit objects, and non-git directories for `pdk verdict record`.
+The system SHALL normalize commit references given as `HEAD` or as a lowercase hexadecimal SHA prefix of at least 4 and at most the repository's full SHA length (abbreviated or full SHA) to full lowercase hexadecimal commit SHAs matching the repository's git object format (40 hex chars for SHA-1, 64 hex chars for SHA-256), while rejecting any other input (including option-like inputs, branch/tag names, and uppercase hex), non-commit objects, abbreviated SHAs that a same-named ref resolves to a different commit, and non-git directories for `pdk verdict record`.
 
 #### Scenario: HEAD, abbreviated SHAs, and full SHAs normalize in both SHA-1 and SHA-256 repositories
 - **WHEN** `HEAD`, an abbreviated commit SHA, or a full commit SHA is passed to `pdk verdict record --sha` or `pdk verdict list --sha` in a SHA-1 repository or a SHA-256 repository
@@ -50,6 +50,10 @@ The system SHALL normalize commit references (`HEAD`, abbreviated SHAs, and full
 #### Scenario: Option-like inputs, non-commit objects, and non-git directories are rejected
 - **WHEN** `--sha` receives an option-like value (such as `--all`), a tree/blob or nonexistent object reference, or `pdk verdict record` runs outside a git repository
 - **THEN** the command fails with a non-zero exit code and writes no event file
+
+#### Scenario: Branch/tag names and ref-shadowed abbreviated SHAs are rejected
+- **WHEN** `--sha` receives a branch or tag name (such as `main`), or an abbreviated SHA for which a same-named branch or tag points to a commit whose SHA does not begin with that abbreviation
+- **THEN** the command fails with a non-zero exit code and writes no event file (never recording the verdict against the ref's commit)
 
 ### Requirement: Herdr-verified verdict recording (provenance: verified)
 Under `HERDR_ENV=1`, `pdk verdict record --sha <sha> --result pass|fail` SHALL resolve verified pane identity via `$HERDR_PANE_ID`, `state.json`, and the live `terminal_id` anchor, record a `kind: "verdict"` event with `provenance: "verified"`, normalize an empty recorded `mode` to `"fleet"`, and fail closed without writing an event on untracked/stale panes, missing verified `run_id`, contradictory explicit flags, or backfill attempts.

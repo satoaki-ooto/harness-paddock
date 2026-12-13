@@ -156,6 +156,8 @@ func TestRecordVerdictInputValidation(t *testing.T) {
 		{"invalid wi", func(r *VerdictRecordRequest) { r.WorkItemID = "wi 1" }},
 		{"invalid slot", func(r *VerdictRecordRequest) { r.Slot = "../escape" }},
 		{"missing role", func(r *VerdictRecordRequest) { r.Role = "" }},
+		{"ref name sha", func(r *VerdictRecordRequest) { r.SHA = "no-such-ref" }},
+		{"ref expression sha", func(r *VerdictRecordRequest) { r.SHA = "HEAD~1" }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -182,13 +184,14 @@ func TestRecordVerdictGitResolutionErrors(t *testing.T) {
 		SHA: "HEAD", Result: "pass", RunID: "run-1", Role: "reviewer",
 		LedgerDir: t.TempDir(), CWD: repo,
 	}
+	treeSHA := gitRun(t, repo, "rev-parse", "HEAD^{tree}")
 
 	for _, tt := range []struct {
 		name string
 		mut  func(*VerdictRecordRequest)
 	}{
-		{"unresolvable sha", func(r *VerdictRecordRequest) { r.SHA = "no-such-ref" }},
-		{"non-commit sha", func(r *VerdictRecordRequest) { r.SHA = "HEAD^{tree}" }},
+		{"unresolvable sha", func(r *VerdictRecordRequest) { r.SHA = strings.Repeat("0", 40) }},
+		{"non-commit sha", func(r *VerdictRecordRequest) { r.SHA = treeSHA }},
 		{"non-git cwd", func(r *VerdictRecordRequest) { r.CWD = t.TempDir() }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -411,7 +414,7 @@ func TestRecordVerdictVerifiedFailClosed(t *testing.T) {
 	repo := initTestGitRepo(t, "sha1")
 	ctx := context.Background()
 	fetch := verdictOKFetch("w1:p1", "term-live-1")
-	wantHint := "pdk spawn --slot reviewer --run"
+	wantHint := "pdk spawn --workflow <name> --slot reviewer --run"
 
 	tests := []struct {
 		name      string
@@ -568,13 +571,25 @@ func TestListVerdictsErrors(t *testing.T) {
 
 	t.Run("unresolvable sha", func(t *testing.T) {
 		_, err := ListVerdicts(ctx, VerdictListRequest{
-			RunID: "run-1", SHA: "no-such-ref", LedgerDir: ledgerDir, CWD: repo,
+			RunID: "run-1", SHA: strings.Repeat("0", 40), LedgerDir: ledgerDir, CWD: repo,
 		})
 		if err == nil {
 			t.Fatal("ListVerdicts with bad --sha succeeded")
 		}
 		if errors.Is(err, ErrInvalidInput) {
 			t.Fatalf("sha resolution error %v must not be ErrInvalidInput", err)
+		}
+	})
+
+	t.Run("ref name sha", func(t *testing.T) {
+		_, err := ListVerdicts(ctx, VerdictListRequest{
+			RunID: "run-1", SHA: "no-such-ref", LedgerDir: ledgerDir, CWD: repo,
+		})
+		if err == nil {
+			t.Fatal("ListVerdicts with ref-name --sha succeeded")
+		}
+		if !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ref-name sha error %v must be ErrInvalidInput", err)
 		}
 	})
 

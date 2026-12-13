@@ -86,6 +86,10 @@ func parseVerdictRecordFlags(prog string, args []string, stderr io.Writer) (verd
 	if err := fs.Parse(args); err != nil {
 		return verdictRecordOptions{}, err
 	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "%s verdict record: unexpected argument %q\n", prog, fs.Arg(0))
+		return verdictRecordOptions{}, flag.ErrHelp
+	}
 	return opts, nil
 }
 
@@ -133,6 +137,10 @@ func parseVerdictListFlags(prog string, args []string, stderr io.Writer) (verdic
 	fs.BoolVar(&opts.asJSON, "json", false, "output JSON")
 	if err := fs.Parse(args); err != nil {
 		return verdictListOptions{}, err
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "%s verdict list: unexpected argument %q\n", prog, fs.Arg(0))
+		return verdictListOptions{}, flag.ErrHelp
 	}
 	return opts, nil
 }
