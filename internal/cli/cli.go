@@ -142,14 +142,31 @@ func dashIfEmpty(s string) string {
 	return s
 }
 
-// escapeForTerminal escapes control and non-graphic runes for safe display;
-// --json output intentionally preserves the raw values.
+// escapeForTerminal escapes control and non-graphic runes for safe single-line
+// display; --json output intentionally preserves the raw values.
 func escapeForTerminal(s string) string {
+	return escapeRunes(s, false)
+}
+
+// escapeMultilineForTerminal is escapeForTerminal for multi-line text bodies
+// rendered to a terminal: it preserves LF and TAB (the body's line structure)
+// while escaping every other control or non-graphic rune. Role instructions
+// use it today; the workflow body should follow the same convention.
+func escapeMultilineForTerminal(s string) string {
+	return escapeRunes(s, true)
+}
+
+// escapeRunes copies graphic runes and rewrites everything else as its Go
+// escape form (\xNN for invalid UTF-8 bytes); preserveLineWhitespace keeps raw
+// newlines and tabs instead of escaping them.
+func escapeRunes(s string, preserveLineWhitespace bool) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for i := 0; i < len(s); {
 		r, size := utf8.DecodeRuneInString(s[i:])
 		switch {
+		case preserveLineWhitespace && (r == '\n' || r == '\t'):
+			b.WriteRune(r)
 		case r == utf8.RuneError && size == 1:
 			b.WriteString(fmt.Sprintf("\\x%02x", s[i]))
 		case unicode.IsGraphic(r):

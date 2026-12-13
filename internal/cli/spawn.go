@@ -114,7 +114,7 @@ func writeSpawnResult(w io.Writer, res paddock.SpawnResult, asJSON bool) error {
 		return enc.Encode(res)
 	}
 	if res.DryRun {
-		fmt.Fprintf(w, "dry-run: role=%s kind=%s launcher=%s\n", res.Role, res.Kind, res.Launcher)
+		fmt.Fprintf(w, "dry-run: role=%s kind=%s launcher=%s\n", escapeForTerminal(res.Role), escapeForTerminal(res.Kind), res.Launcher)
 		if s := spawnIdentityText(res); s != "" {
 			fmt.Fprintf(w, "[dry-run]%s\n", s)
 		}
@@ -124,7 +124,7 @@ func writeSpawnResult(w io.Writer, res paddock.SpawnResult, asJSON bool) error {
 		return nil
 	}
 	fmt.Fprintf(w, "spawned role=%s kind=%s launcher=%s workspace=%s tab=%s pane=%s agent=%s",
-		res.Role, res.Kind, res.Launcher, dashIfEmpty(res.WorkspaceID), dashIfEmpty(res.TabID), dashIfEmpty(res.PaneID), dashIfEmpty(res.AgentName))
+		escapeForTerminal(res.Role), escapeForTerminal(res.Kind), res.Launcher, dashIfEmpty(res.WorkspaceID), dashIfEmpty(res.TabID), dashIfEmpty(res.PaneID), dashIfEmpty(res.AgentName))
 	if res.TabLabel != "" {
 		fmt.Fprintf(w, " tab_label=%s", escapeForTerminal(res.TabLabel))
 	}
