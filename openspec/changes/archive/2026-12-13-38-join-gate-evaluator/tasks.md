@@ -1,0 +1,29 @@
+# Tasks
+
+## 1. WI-1 (Parallel A): Workflow `gate_<name>` Frontmatter Parsing, JSON Exposure & Validation
+
+Owned files (disjoint from WI-2): `internal/paddock/workflows.go`, `internal/paddock/workflows_test.go`, `internal/cli/workflow.go`, `internal/cli/workflow_test.go`.
+
+- [x] 1.1 Extend `WorkflowSpec` with `Gates map[string][]string` (`json:"gates,omitempty"`), update `validateWorkflowFrontmatter` to check `gate_*` keys for `tomlStringArray` **before** the existing `tomlString` `continue` branch, extract `gate_<name>` entries in `parseWorkflowMarkdown` (preserving declared empty arrays `[]` as non-nil `[]string{}`), and add `workflowGate*`-prefixed validation helpers in `internal/paddock/workflows.go` rejecting empty arrays `[]`, duplicate entries, `<name>` violating `^[a-z0-9][a-z0-9._-]{0,63}$`, malformed `<role>:<result>` (split on last `:`), `<role>` absent from `roleNameSet`, and `<result>` != `pass`; add offline tests `TestWorkflowGate*` in `internal/paddock/workflows_test.go`. 検証: `go test -v ./internal/paddock -run TestWorkflow`
+- [x] 1.2 Update `writeWorkflowSpec` in `internal/cli/workflow.go` to surface `gates` in text output alongside `slots` (JSON automatically surfaces `WorkflowSpec.Gates`), and add offline CLI tests `TestWorkflowGateCLI*` in `internal/cli/workflow_test.go` covering `pdk workflow get <name> --json` `gates` map output and `pdk workflow validate` exit `0` / non-zero across all invalid `gate_<name>` cases (non-array, empty array, duplicates, invalid gate name, unknown role, non-`pass` result). 検証: `go test -v ./internal/cli -run TestWorkflow`
+
+## 2. WI-2 (Parallel B): Side-Effect-Free Join Gate Evaluator Core (`internal/paddock`)
+
+Owned files (disjoint from WI-1): `internal/paddock/gate.go`, `internal/paddock/gate_test.go`. Must NOT reference `WorkflowSpec.Gates` or modify `workflows.go`.
+
+- [x] 2.1 Implement `GateSchemaVersion = 1`, `GateRequirement`, `ParseGateRequirement` (last-`:` split rejecting missing `:` / empty role / non-`pass` with `ErrInvalidInput`), `GateEvalOptions`, `GateCheckRequest`, `GateMatchedEvent`, `GateFailure`, `GateCheckResult` (non-nil `Requirements`/`Matched`/`Failures`, explicit `allow_asserted`), and pure side-effect-free `EvaluateGate(events, opts)` (using `gate*`-prefixed unexported helpers) in `internal/paddock/gate.go` enforcing exact normalized `commit_sha` (40-hex SHA-1 and 64-hex SHA-256), `kind == "verdict"`, `origin_mode == "fleet"`, `provenance == "verified"` (or `"asserted"` with `AllowAsserted`), optional `WorkItemID` scoping (omitted evaluates across all WIs for `(run_id, commit_sha)` per role), unfiltered informational `target`, and total-order key `(parsed ts UTC, fail > pass on exact ts tie, lexical event_id)`; add unit tests `TestEvaluateGate*` and `TestParseGateRequirement*` (with `gateTest*`-prefixed helpers) in `internal/paddock/gate_test.go` covering missing-colon input (e.g., `--require reviewer`), all pass/fail/tie/re-review/swarm/memory/asserted/multi-role/WI-scoping cases. 検証: `go test -v ./internal/paddock -run 'TestEvaluateGate|TestParseGateRequirement'`
+
+## 3. WI-3 (Integration, after WI-1 + WI-2): `CheckGate` Orchestration & `pdk gate check` CLI
+
+Owned files: `internal/paddock/gate_check.go`, `internal/paddock/gate_check_test.go`, `internal/cli/gate.go`, `internal/cli/gate_test.go`, `internal/cli/cli.go`, `internal/cli/cli_test.go`.
+
+- [x] 3.1 Implement `CheckGate(ctx, req)` in `internal/paddock/gate_check.go` enforcing input validation (`--run` required, optional `--wi`, `--sha` required/non-option, `--workflow`/`--gate` paired, `LoadWorkflowSpecsFromSources` directly so undefined workflow or undefined `gate_<name>` -> `ErrInvalidInput` while directory/parse error -> plain error), strict requirement precedence `--require` > `--workflow` + `--gate` > default (`reviewer:pass`) with order-preserving deduplication for both `--require` and `wf.Gates[...]`, `NormalizeCommitSHA`, `ResolveRepoKey`, `LoadRunEvents`, and `EvaluateGate` (strictly read-only: zero files/dirs created); add offline tests `TestCheckGate*` in `internal/paddock/gate_check_test.go` (reusing `initTestGitRepo`) covering SHA-1 & SHA-256 repos, precedence, workflow gate lookup, unknown workflow, undefined gate, unresolvable `--sha` (nonexistent commit / non-commit object -> non-`ErrInvalidInput` error), corrupt ledger JSON, non-git rejection, and side-effect-free verification. 検証: `go test -v ./internal/paddock -run TestCheckGate`
+- [x] 3.2 Implement `pdk gate check` in `internal/cli/gate.go` (`--run`, `--wi`, `--sha`, `--workflow`, `--gate`, repeatable `--require`, `--allow-asserted`, `--ledger-dir`, `--workflows-dir`, `--json`; reject extra positional args with exit `2`; exit `0` pass and exit `3` gate fail emit JSON/text on stdout; exit `2` usage/validation error and exit `1` runtime/I/O error keep stdout empty even under `--json` and emit plain-text errors on stderr) and wire `gate` subcommand dispatch + usage line in `internal/cli/cli.go`; add offline CLI tests `TestGateCLI*` in `internal/cli/gate_test.go` covering every exit code (`0`/`3`/`1`/`2`), empty stdout on exit `1`/`2` with `--json`, Phase 2b JSON contract fields (`schema_version`, `passed`, `run_id`, `wi_id`, `commit_sha`, `allow_asserted`, `requirements`, `matched` with `event_id` & `provenance`, `failures`), precedence, `--wi` omitted vs set, `--allow-asserted`, SHA-1 & SHA-256 repos, unpaired `--workflow`/`--gate`, unknown workflow, undefined gate, `--require reviewer` (missing `:`), extra positional args, unresolvable `--sha` (exit `1`), and corrupt ledger JSON (exit `1`). 検証: `go test -v ./internal/cli -run TestGateCLI`
+
+## 4. Verification
+
+- [x] 4.1 Verify full test suite, vet, and binary build pass cleanly offline across all packages. 検証: `mise run ci`
+
+## Workflow follow-up
+
+- Open the PR with `pr-create`: it checks every "Done when" item of Issue #38 and archives this change inside the PR.
