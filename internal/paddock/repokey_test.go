@@ -387,6 +387,21 @@ func TestResolveRepoKeyOrCWDNonGit(t *testing.T) {
 			t.Fatalf("ResolveRepoKeyOrCWD = %q, want cwd key %q", key, want)
 		}
 	})
+
+	t.Run("stub runner discovery error still falls back", func(t *testing.T) {
+		dir := t.TempDir()
+		ceilingGitDiscovery(t, dir)
+		stubRepoKeyGitCmd(t, func(context.Context, string, ...string) ([]byte, error) {
+			return nil, fmt.Errorf("git: exit status 128: fatal: not a git repository (or any of the parent directories): .git")
+		})
+		key, err := ResolveRepoKeyOrCWD(ctx, dir)
+		if err != nil {
+			t.Fatalf("ResolveRepoKeyOrCWD failed: %v", err)
+		}
+		if want := wantCWDRepoKey(t, dir); key != want {
+			t.Fatalf("ResolveRepoKeyOrCWD = %q, want cwd key %q", key, want)
+		}
+	})
 }
 
 func TestResolveRepoKeyOrCWDErrors(t *testing.T) {
@@ -428,6 +443,20 @@ func TestResolveRepoKeyOrCWDErrors(t *testing.T) {
 			strings.Contains(msg, "fatal:")
 		if !strings.Contains(msg, "resolve git common dir") || !gitFailed {
 			t.Fatalf("error %q does not surface git's dangling-gitfile diagnostic", err)
+		}
+	})
+
+	t.Run("dir named like git diagnostic does not false-positive", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "not a git repository (or any parent dirs)")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ceilingGitDiscovery(t, dir)
+		if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("garbage\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ResolveRepoKeyOrCWD(ctx, dir); err == nil {
+			t.Fatal("ResolveRepoKeyOrCWD fell back; the dir path phrase must not match git stderr")
 		}
 	})
 

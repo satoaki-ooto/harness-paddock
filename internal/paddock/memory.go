@@ -146,6 +146,9 @@ func validateMemoryAddInput(req MemoryAddRequest) error {
 	if req.Mode != "" && req.Mode != "fleet" && req.Mode != "swarm" {
 		return fmt.Errorf("%w: --mode must be \"fleet\" or \"swarm\", got %q", ErrInvalidInput, req.Mode)
 	}
+	if !utf8.ValidString(req.Role) {
+		return fmt.Errorf("%w: --role must be valid UTF-8", ErrInvalidInput)
+	}
 	for _, ref := range req.Refs {
 		if !utf8.ValidString(ref) {
 			return fmt.Errorf("%w: --ref must be valid UTF-8", ErrInvalidInput)

@@ -138,6 +138,7 @@ func TestMemoryCLIInputErrors(t *testing.T) {
 		{"add invalid run", []string{"add", "--type", "nit", "--body", "note", "--run", "Bad Run", "--ledger-dir", ledgerDir}},
 		{"add invalid wi", []string{"add", "--type", "nit", "--body", "note", "--run", "run-1", "--wi", "wi 1", "--ledger-dir", ledgerDir}},
 		{"add invalid mode", []string{"add", "--type", "nit", "--body", "note", "--run", "run-1", "--mode", "bogus", "--ledger-dir", ledgerDir}},
+		{"add non-utf8 role", []string{"add", "--type", "nit", "--body", "note", "--run", "run-1", "--role", "bad\xffrole", "--ledger-dir", ledgerDir}},
 		{"add empty ref", []string{"add", "--type", "nit", "--body", "note", "--run", "run-1", "--ref", "", "--ledger-dir", ledgerDir}},
 		{"add non-utf8 ref", []string{"add", "--type", "nit", "--body", "note", "--run", "run-1", "--ref", "bad\xffref", "--ledger-dir", ledgerDir}},
 		{"add missing run", []string{"add", "--type", "nit", "--body", "note", "--ledger-dir", ledgerDir}},

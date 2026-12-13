@@ -151,6 +151,7 @@ func TestAddMemoryInputValidation(t *testing.T) {
 		{"invalid run", func(r *MemoryAddRequest) { r.RunID = "Bad Run" }},
 		{"invalid wi", func(r *MemoryAddRequest) { r.WorkItemID = "wi 1" }},
 		{"invalid mode", func(r *MemoryAddRequest) { r.Mode = "bogus" }},
+		{"non-utf8 role", func(r *MemoryAddRequest) { r.Role = "bad\xffrole" }},
 		{"empty ref", func(r *MemoryAddRequest) { r.Refs = []string{""} }},
 		{"long ref", func(r *MemoryAddRequest) { r.Refs = []string{strings.Repeat("a", 257)} }},
 		{"control-char ref", func(r *MemoryAddRequest) { r.Refs = []string{"bad\x01ref"} }},

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -41,8 +42,7 @@ func ResolveRepoKeyOrCWD(ctx context.Context, dir string) (string, error) {
 	if err == nil {
 		return key, nil
 	}
-	if ctx.Err() != nil || os.Getenv("GIT_DIR") != "" ||
-		!strings.Contains(strings.ToLower(err.Error()), "not a git repository (or any") {
+	if ctx.Err() != nil || os.Getenv("GIT_DIR") != "" || !isNotGitRepositoryError(err) {
 		return "", err
 	}
 	absDir, err := filepath.Abs(dir)
@@ -71,6 +71,48 @@ func resolveRepoKeyWith(ctx context.Context, dir string, runner cmdRunner) (stri
 	return FormatRepoKey(repoKeyRawName(canonical), canonical), nil
 }
 
+// isNotGitRepositoryError reports whether err is git's upward-discovery
+// failure ("not a git repository (or any ...)"). repoKeyGitCmd errors are
+// matched against stderr alone so a directory path containing the phrase
+// cannot false-positive the cwd fallback; other runners (e.g. test stubs)
+// are matched on the unwrapped runner error, which never carries the
+// resolveRepoKeyWith wrapper's dir argument.
+func isNotGitRepositoryError(err error) bool {
+	var gitErr *repoKeyGitError
+	if errors.As(err, &gitErr) {
+		return isGitDiscoveryStderr(gitErr.stderr)
+	}
+	if u := errors.Unwrap(err); u != nil {
+		err = u
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "not a git repository (or any")
+}
+
+// isGitDiscoveryStderr reports whether git's stderr is the upward-discovery
+// failure. The phrase must begin a "fatal:" line: other diagnostics echo
+// paths (e.g. "invalid gitfile format: <dir>/.git"), so a directory named
+// like the diagnostic must not match when it appears inside such a path.
+func isGitDiscoveryStderr(stderr string) bool {
+	for _, line := range strings.Split(stderr, "\n") {
+		if strings.HasPrefix(line, "fatal: not a git repository (or any") {
+			return true
+		}
+	}
+	return false
+}
+
+// repoKeyGitError is the error repoKeyGitCmd returns when the git command
+// fails. stderr is kept separate from the formatted message so the
+// discovery diagnostic can be matched against git's own output only.
+type repoKeyGitError struct {
+	stderr string
+	msg    string
+	err    error
+}
+
+func (e *repoKeyGitError) Error() string { return e.msg }
+func (e *repoKeyGitError) Unwrap() error { return e.err }
+
 // repoKeyGitCmd is the git runner used by ResolveRepoKeyOrCWD. It forces the
 // C locale so git's "not a git repository" diagnostic is never localized,
 // which the cwd fallback detection depends on. Like runCmd, errors carry the
@@ -82,7 +124,12 @@ var repoKeyGitCmd cmdRunner = func(ctx context.Context, name string, args ...str
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		trimmed := strings.TrimSpace(stderr.String())
+		return nil, &repoKeyGitError{
+			stderr: trimmed,
+			msg:    fmt.Sprintf("%s %s: %v: %s", name, strings.Join(args, " "), err, trimmed),
+			err:    err,
+		}
 	}
 	return stdout.Bytes(), nil
 }
