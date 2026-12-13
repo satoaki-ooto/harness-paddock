@@ -413,9 +413,20 @@ func TestResolveRepoKeyOrCWDErrors(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: "+gitdir+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ResolveRepoKeyOrCWD(ctx, dir); err == nil {
+		_, err := ResolveRepoKeyOrCWD(ctx, dir)
+		if err == nil {
 			t.Fatal("ResolveRepoKeyOrCWD fell back on a dangling .git gitfile")
-		} else if !strings.Contains(err.Error(), "not a git repository") {
+		}
+		// git's diagnostic wording differs across versions ("not a git
+		// repository: <path>" vs "gitfile does not point to a valid
+		// repository"), so accept the resolve wrapper plus any git failure
+		// marker rather than one exact message.
+		msg := err.Error()
+		gitFailed := strings.Contains(msg, "not a git repository") ||
+			strings.Contains(msg, "gitfile does not point to a valid repository") ||
+			strings.Contains(msg, "exit status 128") ||
+			strings.Contains(msg, "fatal:")
+		if !strings.Contains(msg, "resolve git common dir") || !gitFailed {
 			t.Fatalf("error %q does not surface git's dangling-gitfile diagnostic", err)
 		}
 	})
