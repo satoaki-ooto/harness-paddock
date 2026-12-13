@@ -688,6 +688,68 @@ default_kind = "claude"
 	})
 }
 
+func TestSpawnNonNativeTaskFailsBeforeSideEffects(t *testing.T) {
+	tests := []struct {
+		name   string
+		kind   string
+		dryRun bool
+	}{
+		{name: "pig dry-run", kind: "pig", dryRun: true},
+		{name: "pig live", kind: "pig", dryRun: false},
+		{name: "octet dry-run", kind: "octet", dryRun: true},
+		{name: "octet live", kind: "octet", dryRun: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := writeSpawnRoleDir(t, fmt.Sprintf("name = \"worker\"\ndefault_kind = %q\n", tt.kind))
+			fakeBin := writeFakeHerdr(t)
+			t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			stateFile := filepath.Join(t.TempDir(), "state.json")
+			if err := os.WriteFile(stateFile, []byte("{}\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(stateFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			args := []string{
+				"--role", "worker", "--roles-dir", dir,
+				"--state-file", stateFile,
+				"--target", "tab",
+				"--task", "do work",
+			}
+			if tt.dryRun {
+				args = append(args, "--dry-run")
+			}
+			code, stdout, stderr := runSpawnEnv(t, "pdk", args, map[string]string{
+				"HERDR_ENV":          "1",
+				"HERDR_WORKSPACE_ID": "ws-test-caller",
+			})
+			if code != 1 {
+				t.Fatalf("exit code = %d, want 1\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+			}
+			if stdout != "" {
+				t.Fatalf("expected empty stdout, got:\n%s", stdout)
+			}
+			wantStderr := fmt.Sprintf("pdk spawn: --task auto-prompt is only supported for Herdr-native agents (not %q); use pane directly or pass prompt via --\n", tt.kind)
+			if stderr != wantStderr {
+				t.Fatalf("stderr = %q, want %q", stderr, wantStderr)
+			}
+			if log := fakeHerdrLog(t, fakeBin); log != "" {
+				t.Fatalf("fail-fast must happen before any herdr call, got log:\n%s", log)
+			}
+			after, err := os.ReadFile(stateFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(before) != string(after) {
+				t.Fatalf("state.json must not be mutated on fail-fast (before %q, after %q)", before, after)
+			}
+		})
+	}
+}
+
 func TestSpawnHelpTextPlacementFlags(t *testing.T) {
 	code, _, stderr := runSpawnCapture(t, "pdk", []string{"-h"})
 	if code != 2 {

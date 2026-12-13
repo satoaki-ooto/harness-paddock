@@ -251,6 +251,71 @@ extra_args = ["--add-dir", "/tmp/my dir"]
 	}
 }
 
+func TestSpawnNonNativeTaskFailsBeforeSideEffects(t *testing.T) {
+	tests := []struct {
+		name   string
+		kind   string
+		task   string
+		dryRun bool
+	}{
+		{name: "pig dry-run rejects task", kind: "pig", task: "do work", dryRun: true},
+		{name: "pig live rejects task", kind: "pig", task: "do work", dryRun: false},
+		{name: "octet dry-run rejects task", kind: "octet", task: "do work", dryRun: true},
+		{name: "octet live rejects task", kind: "octet", task: "do work", dryRun: false},
+		{name: "pig dry-run rejects whitespace-only task", kind: "pig", task: " \n\t ", dryRun: true},
+		{name: "octet live rejects whitespace-only task", kind: "octet", task: " \n\t ", dryRun: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("HERDR_ENV", "1")
+			roleTOML := fmt.Sprintf("name = \"worker\"\ndefault_kind = %q\n", tt.kind)
+			stateFile := filepath.Join(t.TempDir(), "state.json")
+			if err := SaveState(stateFile, State{}); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(stateFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var runCalls int
+			stubRunCmd(t, func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				runCalls++
+				if len(args) >= 2 && args[0] == "pane" && args[1] == "split" {
+					return []byte(`{"result":{"pane":{"workspace_id":"w1","tab_id":"t1","pane_id":"w1:p9"}}}`), nil
+				}
+				return []byte(`{}`), nil
+			})
+			stubFetchSnapshot(t, nil)
+
+			req := SpawnRequest{
+				Role:        "worker",
+				RoleSources: writeSpawnRole(t, roleTOML),
+				Task:        tt.task,
+				DryRun:      tt.dryRun,
+				CWD:         "/tmp/work",
+				StateFile:   stateFile,
+			}
+			wantErr := fmt.Sprintf("--task auto-prompt is only supported for Herdr-native agents (not %q); use pane directly or pass prompt via --", tt.kind)
+			if _, err := Spawn(context.Background(), req); err == nil {
+				t.Fatal("expected --task guard error, got nil")
+			} else if err.Error() != wantErr {
+				t.Fatalf("error %q does not equal %q", err.Error(), wantErr)
+			}
+			if runCalls != 0 {
+				t.Fatalf("runCmd called %d times despite fail-fast guard", runCalls)
+			}
+			after, err := os.ReadFile(stateFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(before) != string(after) {
+				t.Fatalf("state.json must not be mutated on fail-fast (before %q, after %q)", before, after)
+			}
+		})
+	}
+}
+
 func TestSpawnExtraArgsConflictErrors(t *testing.T) {
 	const plainRole = `name = "coder"
 default_kind = "claude"

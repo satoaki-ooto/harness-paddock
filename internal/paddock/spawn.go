@@ -255,6 +255,9 @@ func resolveSpawnConfig(req SpawnRequest) (resolvedSpawn, error) {
 	if err != nil {
 		return resolvedSpawn{}, err
 	}
+	if req.Task != "" && !profile.HerdrNative {
+		return resolvedSpawn{}, fmt.Errorf("--task auto-prompt is only supported for Herdr-native agents (not %q); use pane directly or pass prompt via --", profile.Kind)
+	}
 	if binding.context != "" && !profile.HerdrNative {
 		return resolvedSpawn{}, fmt.Errorf("--workflow %q resolved non-empty workflow context, which agent kind %q cannot receive (workflow prompts require a Herdr-native kind)", binding.name, profile.Kind)
 	}

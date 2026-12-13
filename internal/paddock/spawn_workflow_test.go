@@ -338,6 +338,11 @@ slot_reviewer = "reviewer"`, `# NoDesc
 
 Shared nodesc guidance.
 `),
+		"sparse.md": workflowDoc(`name = "sparse"
+description = "no shared section"
+slot_reviewer = "reviewer"`, `## for: reviewer
+Reviewer guidance only.
+`),
 	})
 
 	tests := []struct {
@@ -358,6 +363,16 @@ Shared nodesc guidance.
 			r.Workflow = "flow"
 			r.Role = "worker" // resolves 0 slots -> shared context on a pig role
 		}, "Herdr-native"},
+		{"non-native task with non-empty workflow context", func(r *SpawnRequest) {
+			r.Workflow = "flow"
+			r.Role = "worker"
+			r.Task = "do work"
+		}, "--task auto-prompt"},
+		{"non-native task with empty workflow context", func(r *SpawnRequest) {
+			r.Workflow = "sparse"
+			r.Role = "worker" // resolves 0 slots -> empty shared context on a pig role
+			r.Task = "do work"
+		}, "--task auto-prompt"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
