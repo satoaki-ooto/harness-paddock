@@ -452,10 +452,65 @@ func TestEvaluateGateEmptyRequirements(t *testing.T) {
 
 	res := EvaluateGate([]Event{gateTestVerdictEvent("evt-1-aaaa", gateTestTS1, "reviewer", "pass")}, opts)
 
-	if !res.Passed {
-		t.Fatalf("Passed = false with no requirements, failures = %+v", res.Failures)
+	if res.Passed {
+		t.Fatal("Passed = true with no requirements, want false (fail-closed)")
 	}
-	if len(res.Requirements) != 0 || len(res.Matched) != 0 || len(res.Failures) != 0 {
+	if len(res.Requirements) != 0 || len(res.Matched) != 0 {
 		t.Fatalf("unexpected entries: %+v", res)
+	}
+	if len(res.Failures) != 1 || res.Failures[0].Reason == "" {
+		t.Fatalf("want exactly one synthetic failure with a reason, got %+v", res.Failures)
+	}
+}
+
+func TestEvaluateGatePassJSONContractMatchedKeys(t *testing.T) {
+	ev := gateTestVerdictEvent("evt-1-aaaa", gateTestTS1, "reviewer", "pass")
+	ev.WorkItemID = "wi-1"
+	ev.Target = "spec"
+	ev.Summary = "ship it"
+	opts := gateTestOpts()
+	opts.WorkItemID = "wi-1"
+
+	res := EvaluateGate([]Event{ev}, opts)
+	if !res.Passed {
+		t.Fatalf("Passed = false, failures = %+v", res.Failures)
+	}
+	data, err := json.Marshal(res)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	var decoded struct {
+		Matched []map[string]any `json:"matched"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	if len(decoded.Matched) != 1 {
+		t.Fatalf("matched = %v, want exactly one entry", decoded.Matched)
+	}
+	m := decoded.Matched[0]
+	for _, key := range []string{
+		"role", "event_id", "ts", "verdict", "provenance",
+		"wi_id", "commit_sha", "origin_mode", "target", "summary",
+	} {
+		if _, ok := m[key]; !ok {
+			t.Fatalf("matched[0] missing key %q: %v", key, m)
+		}
+	}
+	for k, want := range map[string]any{
+		"role":        "reviewer",
+		"event_id":    "evt-1-aaaa",
+		"ts":          gateTestTS1,
+		"verdict":     "pass",
+		"provenance":  "verified",
+		"wi_id":       "wi-1",
+		"commit_sha":  gateTestSHA1,
+		"origin_mode": "fleet",
+		"target":      "spec",
+		"summary":     "ship it",
+	} {
+		if m[k] != want {
+			t.Fatalf("matched[0][%q] = %v, want %v", k, m[k], want)
+		}
 	}
 }

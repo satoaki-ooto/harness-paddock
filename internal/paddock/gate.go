@@ -103,7 +103,9 @@ func ParseGateRequirement(raw string) (GateRequirement, error) {
 // verdict "pass"/"fail", provenance "verified" (or "asserted" only when
 // opts.AllowAsserted) — ordered by (parsed ts UTC, fail > pass on an exact
 // ts tie, lexical event_id). Target is informational and never filtered.
-// Requirements, Matched, and Failures are always non-nil slices.
+// An empty Requirements list fails closed: the result reports Passed=false
+// with a synthetic failure rather than passing vacuously. Requirements,
+// Matched, and Failures are always non-nil slices.
 func EvaluateGate(events []Event, opts GateEvalOptions) GateCheckResult {
 	result := GateCheckResult{
 		SchemaVersion: GateSchemaVersion,
@@ -116,6 +118,9 @@ func EvaluateGate(events []Event, opts GateEvalOptions) GateCheckResult {
 		Requirements:  make([]string, 0, len(opts.Requirements)),
 		Matched:       []GateMatchedEvent{},
 		Failures:      []GateFailure{},
+	}
+	if len(opts.Requirements) == 0 {
+		result.Failures = append(result.Failures, gateEmptyRequirementsFailure())
 	}
 	for _, req := range opts.Requirements {
 		result.Requirements = append(result.Requirements, req.Raw)
@@ -234,6 +239,13 @@ func gateMatchedEvent(req GateRequirement, c gateVerdictCandidate) GateMatchedEv
 		Target:     ev.Target,
 		Summary:    ev.Summary,
 	}
+}
+
+// gateEmptyRequirementsFailure is the synthetic failure recorded when
+// EvaluateGate is called with no requirements: a gate that demands nothing
+// must not pass vacuously.
+func gateEmptyRequirementsFailure() GateFailure {
+	return GateFailure{Reason: "no gate requirements specified"}
 }
 
 // gateNoVerdictFailure explains a requirement with no matching candidate,
