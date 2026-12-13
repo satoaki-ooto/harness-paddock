@@ -78,14 +78,20 @@ func SaveState(path string, st State) error {
 	return writeFileAtomic(dir, path, data)
 }
 
-// SetRole updates only Role and Purpose, preserving any recorded
-// identity/lineage/anchor fields on the existing entry.
+// SetRole updates Role and Purpose, preserving any recorded
+// identity/lineage fields on the existing entry. When Role changes to a
+// different role the recorded terminal_id anchor is cleared so the pane
+// fails closed in pdk context and pdk list --run; when only Purpose
+// changes (same Role), TerminalID is preserved.
 func SetRole(st *State, target string, meta RoleMeta) {
 	if isPaneID(target) {
 		if st.ByPaneID == nil {
 			st.ByPaneID = make(map[string]RoleMeta)
 		}
 		existing := st.ByPaneID[target]
+		if existing.Role != meta.Role {
+			existing.TerminalID = ""
+		}
 		existing.Role = meta.Role
 		existing.Purpose = meta.Purpose
 		st.ByPaneID[target] = existing
@@ -95,6 +101,9 @@ func SetRole(st *State, target string, meta RoleMeta) {
 		st.ByAgentName = make(map[string]RoleMeta)
 	}
 	existing := st.ByAgentName[target]
+	if existing.Role != meta.Role {
+		existing.TerminalID = ""
+	}
 	existing.Role = meta.Role
 	existing.Purpose = meta.Purpose
 	st.ByAgentName[target] = existing

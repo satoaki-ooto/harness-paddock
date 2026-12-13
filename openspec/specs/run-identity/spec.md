@@ -22,11 +22,19 @@ The system SHALL validate `--run`, `--wi`, `--ref`, `--parent-run`, and `--mode`
 - **THEN** `pdk spawn` fails fast offline with a non-zero exit code and no side effects
 
 ### Requirement: Backward-compatible state persistence with terminal_id anchor
-The system SHALL persist identity and lineage metadata (`run_id`, `wi_id`, `attempt_id`, `parent_run`, `ref`, `mode`, `terminal_id`, `workflow`, and `slot`) in `state.json` while remaining backward-compatible with existing `{role, purpose}` files, preserving identity fields across `pdk role set`, and replacing the full entry on `pdk spawn`.
+The system SHALL persist identity and lineage metadata (`run_id`, `wi_id`, `attempt_id`, `parent_run`, `ref`, `mode`, `terminal_id`, `workflow`, and `slot`) in `state.json` while remaining backward-compatible with existing `{role, purpose}` files, preserving identity fields across `pdk role set` while clearing `terminal_id` when `Role` changes to a different role, and replacing the full entry on `pdk spawn`.
 
 #### Scenario: Legacy state file loads, reserved workflow/slot fields round-trip, and role set preserves identity
 - **WHEN** an existing `state.json` containing only `{role, purpose}` is loaded, a state file with `workflow` and `slot` fields is loaded and saved, or `pdk role set` is run on a pane that already has recorded `run_id` and `attempt_id`
-- **THEN** loading succeeds without error, `workflow` and `slot` fields are preserved across save/load, and `pdk role set` updates `role` and `purpose` without erasing existing identity/lineage fields
+- **THEN** loading succeeds without error, `workflow` and `slot` fields are preserved across save/load, and `pdk role set` updates `role` and `purpose` without erasing existing identity/lineage fields (clearing `terminal_id` when `role` changes to a different role and preserving `terminal_id` when only `purpose` changes)
+
+#### Scenario: Role set changing role clears terminal_id while preserving run_id and identity fields
+- **WHEN** `pdk role set` is run on a pane or agent entry that already has a recorded `role`, `terminal_id`, `run_id`, and other identity fields, and assigns a different `role`
+- **THEN** `pdk role set` updates `role` and `purpose`, clears `terminal_id`, and preserves `run_id`, `wi_id`, `attempt_id`, `parent_run`, `ref`, `mode`, `workflow`, and `slot` — causing `pdk context` to fail closed and `pdk list --run <id>` to exclude the pane via filtering rather than returning an error
+
+#### Scenario: Role set changing only purpose preserves terminal_id and identity fields
+- **WHEN** `pdk role set` is run on an anchored entry with the same `role` and a different `purpose`
+- **THEN** `pdk role set` updates `purpose` while preserving `terminal_id` and all recorded identity/lineage/workflow fields
 
 #### Scenario: Spawn replaces pane state entry completely
 - **WHEN** `pdk spawn` runs without `--run` and without `--workflow` on a pane ID that previously held a `run_id` or `workflow` in `state.json`

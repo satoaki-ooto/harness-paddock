@@ -1,6 +1,7 @@
 package paddock
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,13 +124,98 @@ func TestStateIdentitySetRolePreserves(t *testing.T) {
 			if got.Role != "reviewer" || got.Purpose != "new purpose" {
 				t.Fatalf("role/purpose not updated: %+v", got)
 			}
+			if got.TerminalID != "" {
+				t.Fatalf("role change must clear terminal_id anchor, got %q", got.TerminalID)
+			}
 			want := full
 			want.Role = "reviewer"
 			want.Purpose = "new purpose"
+			want.TerminalID = ""
 			if got != want {
 				t.Fatalf("SetRole did not preserve identity fields:\n got %+v\nwant %+v", got, want)
 			}
 		})
+	}
+}
+
+func TestStateIdentitySetRolePurposeOnlyPreservesAnchor(t *testing.T) {
+	full := RoleMeta{
+		Role: "coder", Purpose: "old purpose",
+		Workflow: "wf", Slot: "slot-a",
+		RunID: "run-1", WorkItemID: "wi-1", AttemptID: "att-1a2b3c4d-0123abcd",
+		ParentRun: "run-0", Ref: "gh:org/repo#12", Mode: "swarm",
+		TerminalID: "term-9",
+	}
+	for _, target := range []string{"w1Q:p1", "agent-name"} {
+		t.Run(target, func(t *testing.T) {
+			st := State{}
+			SetRoleMeta(&st, target, full)
+			SetRole(&st, target, RoleMeta{Role: "coder", Purpose: "new purpose"})
+			var got RoleMeta
+			if isPaneID(target) {
+				got = st.ByPaneID[target]
+			} else {
+				got = st.ByAgentName[target]
+			}
+			want := full
+			want.Purpose = "new purpose"
+			if got != want {
+				t.Fatalf("purpose-only SetRole must preserve every field including terminal_id:\n got %+v\nwant %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestStateIdentityRoleChangeContextFailsClosed(t *testing.T) {
+	t.Setenv("HERDR_ENV", "1")
+	path := filepath.Join(t.TempDir(), "state.json")
+	st := State{}
+	SetRoleMeta(&st, "w1:p1", RoleMeta{
+		Role: "coder", RunID: "run-1", AttemptID: "att-1",
+		Workflow: "flow", Slot: "coder", TerminalID: "term-live-1",
+	})
+	if err := SaveState(path, st); err != nil {
+		t.Fatalf("SaveState failed: %v", err)
+	}
+	fetch := func(context.Context) (Snapshot, error) {
+		return contextSnapshot("w1:p1", "term-live-1"), nil
+	}
+	if _, err := ResolvePaneContext(context.Background(), path, "w1:p1", fetch); err != nil {
+		t.Fatalf("anchored entry must resolve before role change: %v", err)
+	}
+
+	// pdk role set assigning a different role clears the anchor.
+	SetRole(&st, "w1:p1", RoleMeta{Role: "reviewer", Purpose: "review"})
+	if err := SaveState(path, st); err != nil {
+		t.Fatalf("SaveState failed: %v", err)
+	}
+	_, err := ResolvePaneContext(context.Background(), path, "w1:p1", fetch)
+	if err == nil {
+		t.Fatal("pdk context must fail closed after role change cleared terminal_id")
+	}
+	if !strings.Contains(err.Error(), "terminal_id") {
+		t.Fatalf("error %q must mention the cleared terminal_id anchor", err)
+	}
+}
+
+func TestStateIdentityRoleChangeRunFilterExcludes(t *testing.T) {
+	snap := contextSnapshot("w1:p1", "term-live-1")
+	st := State{}
+	SetRoleMeta(&st, "w1:p1", RoleMeta{
+		Role: "coder", RunID: "run-1", AttemptID: "att-1", TerminalID: "term-live-1",
+	})
+
+	entries := BuildEntries(snap, st)
+	if got := FilterEntries(entries, Filter{RunID: "run-1"}); len(got) != 1 {
+		t.Fatalf("anchored entry must match --run filter, got %+v", got)
+	}
+
+	// pdk role set assigning a different role clears the anchor, so the pane
+	// drops out of pdk list --run filtering rather than erroring.
+	SetRole(&st, "w1:p1", RoleMeta{Role: "reviewer", Purpose: "review"})
+	entries = BuildEntries(snap, st)
+	if got := FilterEntries(entries, Filter{RunID: "run-1"}); len(got) != 0 {
+		t.Fatalf("role-changed entry must be excluded from --run filter, got %+v", got)
 	}
 }
 

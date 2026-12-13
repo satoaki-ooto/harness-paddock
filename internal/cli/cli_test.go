@@ -192,6 +192,24 @@ func TestListWorkflowFilterCLIWithRun(t *testing.T) {
 	}
 }
 
+func TestVerdictSubcommandDispatch(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run("pdk", []string{"verdict"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("pdk verdict exit code = %d, want 0\nstderr:\n%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "verdict record") || !strings.Contains(stdout.String(), "verdict list") {
+		t.Fatalf("pdk verdict usage missing subcommands:\n%s", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = Run("pdk", []string{"verdict", "bogus"}, &stdout, &stderr)
+	if code != 2 {
+		t.Fatalf("pdk verdict bogus exit code = %d, want 2\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestListWorkflowFilterCLINoMatch(t *testing.T) {
 	installFakeHerdr(t, listRunSnapshotJSON)
 	stateFile := writeListWorkflowState(t)
