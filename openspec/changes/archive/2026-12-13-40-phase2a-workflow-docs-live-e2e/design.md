@@ -67,7 +67,14 @@ cleanup() {
     "$REPO_ROOT/bin/pdk" close "$AGENT_NAME" --state-file "$PADDOCK_STATE_FILE" || true
   fi
   if [ -d "$E2E_TMP/repo-main" ]; then
-    (cd "$E2E_TMP/repo-main" && "$REPO_ROOT/bin/pdk" hook uninstall pre-push) || true
+    # Guard: only uninstall when the resolved hooks dir is inside $E2E_TMP;
+    # otherwise rely on `rm -rf "$E2E_TMP"` and never touch a global hooksPath.
+    hook_dir="$(git -C "$E2E_TMP/repo-main" rev-parse --absolute-git-path hooks 2>/dev/null || true)"
+    case "$hook_dir" in
+      "$E2E_TMP"|"$E2E_TMP"/*)
+        (cd "$E2E_TMP/repo-main" && "$REPO_ROOT/bin/pdk" hook uninstall pre-push) || true
+        ;;
+    esac
     git -C "$E2E_TMP/repo-main" worktree remove --force "$E2E_TMP/repo-wt" || true
   fi
   rm -rf "$E2E_TMP"
@@ -81,6 +88,8 @@ git init --bare "$E2E_TMP/remote.git"
 git init "$E2E_TMP/repo-main"
 git -C "$E2E_TMP/repo-main" config user.email "e2e@example.com"
 git -C "$E2E_TMP/repo-main" config user.name "Paddock E2E"
+# Isolate hooks inside $E2E_TMP so a global core.hooksPath is never touched
+git -C "$E2E_TMP/repo-main" config --local core.hooksPath "$E2E_TMP/hooks"
 git -C "$E2E_TMP/repo-main" remote add origin "$E2E_TMP/remote.git"
 echo "hello" > "$E2E_TMP/repo-main/README.md"
 git -C "$E2E_TMP/repo-main" add README.md
@@ -155,12 +164,12 @@ Verify from `herdr agent read "$AGENT_NAME"` that:
 
 ### 5. Clean up (automatic via `trap cleanup EXIT`, and verifiable explicitly)
 
-`cleanup` runs automatically on script exit (including on error) to execute `pdk close "$AGENT_NAME" --state-file "$PADDOCK_STATE_FILE"`, `pdk hook uninstall pre-push`, `git worktree remove --force "$E2E_TMP/repo-wt"`, and `rm -rf "$E2E_TMP"`. After exit, confirm `test ! -e "$E2E_TMP"` and `pdk list --agents-only` shows no leftover `p2a-e2e-rev` pane.
+`cleanup` runs automatically on script exit (including on error) to execute `pdk close "$AGENT_NAME" --state-file "$PADDOCK_STATE_FILE"`, a guarded `pdk hook uninstall pre-push` (only when the resolved hooks dir is inside `$E2E_TMP`), `git worktree remove --force "$E2E_TMP/repo-wt"`, and `rm -rf "$E2E_TMP"`. After exit, confirm `test ! -e "$E2E_TMP"` and `pdk list --agents-only` shows no leftover `p2a-e2e-rev` pane.
 
 ## Risks / Trade-offs
 
 - **Global role dependency for `pdk workflow validate` on `.paddock/workflows/issue-to-pr.md`** → The starter workflow binds standard team roles (`planner`, `tech-lead`, `researcher`, `coder`, `reviewer`, `coordinator`) and `gate_integrate`/`gate_push` reference role `reviewer`. Verify both with installed global roles and (if needed in CI/clean environments) with a temporary `--roles-dir` fixture.
-- **Live E2E pane side effects or leftover hooks/state** → Isolate `PADDOCK_STATE_FILE`, `PADDOCK_LEDGER_DIR`, scratch git worktrees, and bare remote inside `~/Workspace/temp/paddock-e2e-XXXXXX` (never `/tmp` and never installing hooks in the real `harness-paddock` checkout), and register `trap cleanup EXIT` so `pdk close` and `rm -rf "$E2E_TMP"` always execute even on failure.
+- **Live E2E pane side effects or leftover hooks/state** → Isolate `PADDOCK_STATE_FILE`, `PADDOCK_LEDGER_DIR`, scratch git worktrees, bare remote, and `core.hooksPath` (`--local core.hooksPath "$E2E_TMP/hooks"`) inside `~/Workspace/temp/paddock-e2e-XXXXXX` (never `/tmp` and never installing hooks in the real `harness-paddock` checkout or a global hooks dir), and register `trap cleanup EXIT` so `pdk close` and `rm -rf "$E2E_TMP"` always execute even on failure.
 - **Docs drift against actual CLI flags** → Cross-check every documented flag and exit code against `internal/cli/{verdict,memory,gate,hook}.go` before finalizing edits.
 
 ## Escalation

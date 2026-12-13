@@ -170,7 +170,7 @@ pdk list --run run-6b1d44c5-190df939
 pdk list --workflow issue-to-pr --agents-only --json
 ```
 
-Note: `pdk role set <target> <role>` assigning a *different* role clears the pane's recorded `terminal_id` anchor (run identity fields are preserved) — the pane then fails closed in `pdk context`, `pdk list --run/--workflow`, and `pdk hook run pre-push` until it is re-spawned. Purpose-only updates keep the anchor.
+Note: `pdk role set <target> <role>` assigning a *different* role clears the pane's recorded `terminal_id` anchor (run identity fields are preserved) — the pane then fails closed in `pdk context`, `pdk list --run/--workflow`, and `pdk hook run pre-push` until it is re-spawned. Purpose-only updates keep the anchor. This fail-closed guarantee applies to **pane-ID targets** (IDs containing `:`, the `by_pane_id` entry that `pdk context`, `pdk hook`, and `pdk list` verify); an agent-name target updates only the `by_agent_name` entry and leaves a spawned pane's `by_pane_id` anchor untouched.
 
 ### `pdk context` — pane self-identity
 
@@ -196,17 +196,17 @@ pdk verdict list --run run-6b1d44c5-190df939 [--wi wi-1] [--sha <sha>] [--json]
 ```
 
 - `--sha` accepts `HEAD` or a lowercase hex SHA prefix (4-64 chars); the repo's object format is auto-detected (SHA-1 40-hex or SHA-256 64-hex). `--target` is `wi` (default), `spec`, or `final`.
-- Under `HERDR_ENV=1` inside a spawned pane, the verdict records `provenance: "verified"` bound to the pane's verified `run_id`/`role`/`slot`/`attempt_id` and live `terminal_id` anchor; untracked, stale, or contradictory contexts fail closed, and explicit `--run`/`--role`/`--wi`/`--mode`/`--slot` flags may only confirm (never contradict or backfill) the recorded identity. Outside Herdr, `--run` and `--role` are required and the verdict records `provenance: "asserted"`.
+- Under `HERDR_ENV=1` inside a spawned pane, the verdict records `provenance: "verified"` bound to the pane's verified `run_id`/`role`/`slot`/`attempt_id` and live `terminal_id` anchor; untracked or stale panes fail closed (never falling back to `asserted`), and explicit flags may only confirm the recorded identity — `--run`/`--role`/`--slot` can never backfill or override it, while `--wi`/`--mode` may backfill when the pane's corresponding field is empty (a non-empty pane field contradicted by the flag still fails closed). Outside Herdr (`HERDR_ENV != 1`), `--run` and `--role` are required and the verdict records `provenance: "asserted"`.
 
 ### Memory (`pdk memory add|list`)
 
 ```bash
 pdk memory add --type nit --body "deferred nit" --ref "internal/paddock/state.go:42"
 pdk memory add --type decision --body "chose ff-only integration"
-pdk memory list --run run-6b1d44c5-190df939 [--wi wi-1] [--type nit] [--json]
+pdk memory list [--run run-6b1d44c5-190df939] [--wi wi-1] [--type nit] [--json]
 ```
 
-- `--type` is `decision`, `nit`, or `handoff`; `--ref` is repeatable. Memory is advisory derived context — it never feeds join-gate evaluation and `pdk verdict list` never returns it (and vice versa). Inside Herdr the pane context supplies defaults with explicit-flag fallback; `--run` is required when no verified pane `run_id` is available.
+- `--type` is `decision`, `nit`, or `handoff`; `--ref` is repeatable. Memory is advisory derived context — it never feeds join-gate evaluation and `pdk verdict list` never returns it (and vice versa). Inside Herdr the pane context supplies defaults with explicit-flag fallback; `--run` is required when no verified pane `run_id` is available. `pdk memory list` filters by `--run`/`--wi`/`--type`; omitting `--run` scans all runs for the repo.
 
 ### Join gates (`pdk gate check`)
 
@@ -226,11 +226,11 @@ pdk gate check --run <id> --sha <sha> --require reviewer:pass --require tech-lea
 pdk hook install pre-push     # writes managed .git/hooks/pre-push (honors core.hooksPath)
 pdk hook status pre-push [--json]
 pdk hook uninstall pre-push
-pdk hook run pre-push [-- <remote-name> <remote-url>]   # what git invokes
+pdk hook run pre-push [-- <remote-name> [<remote-url>]]   # what git invokes
 ```
 
 - `install` refuses to overwrite a non-paddock hook and `uninstall` removes only paddock-managed files. The hook script is a thin `exec pdk hook run pre-push`.
-- On `git push`, `pdk hook run pre-push` resolves the active run (verified pane `run_id`, `PADDOCK_RUN_ID`, or pass-through), skips branch deletions, and runs the push gate — the active workflow's `gate_push` when declared, else `reviewer:pass` — on every non-deletion pushed tip SHA without `--allow-asserted`. Any failing ref aborts the push (exit `3`); pushes with no active run pass through, while stale/unanchored tracked run panes or `PADDOCK_RUN_ID` mismatches fail closed (exit `1`).
+- On `git push`, `pdk hook run pre-push` resolves the active run — a verified pane's `run_id` (which also supplies its active workflow), `PADDOCK_RUN_ID` alone, or pass-through — skips branch deletions, and runs the push gate on every non-deletion pushed tip SHA without `--allow-asserted`. The gate is the active workflow's declared `gate_push` when a verified pane supplies that workflow, else the default `reviewer:pass` — a `PADDOCK_RUN_ID`-only activation outside a verified pane has no known workflow, so it always uses `reviewer:pass`. Any failing ref aborts the push (exit `3`); pushes with no active run pass through, while stale/unanchored tracked run panes or `PADDOCK_RUN_ID` mismatches fail closed (exit `1`).
 
 ## Spawn Placement (`--target` / `--tab` / `--direction`)
 
