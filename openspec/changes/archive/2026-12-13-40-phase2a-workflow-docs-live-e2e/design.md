@@ -69,7 +69,7 @@ cleanup() {
   if [ -d "$E2E_TMP/repo-main" ]; then
     # Guard: only uninstall when the resolved hooks dir is inside $E2E_TMP;
     # otherwise rely on `rm -rf "$E2E_TMP"` and never touch a global hooksPath.
-    hook_dir="$(git -C "$E2E_TMP/repo-main" rev-parse --absolute-git-path hooks 2>/dev/null || true)"
+    hook_dir="$(git -C "$E2E_TMP/repo-main" rev-parse --path-format=absolute --git-path hooks 2>/dev/null || true)"
     case "$hook_dir" in
       "$E2E_TMP"|"$E2E_TMP"/*)
         (cd "$E2E_TMP/repo-main" && "$REPO_ROOT/bin/pdk" hook uninstall pre-push) || true

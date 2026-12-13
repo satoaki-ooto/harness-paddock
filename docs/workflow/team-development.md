@@ -131,7 +131,7 @@ flowchart TD
     FinalRev -- "FAIL / accepted nit" --> ArchiveStep
 
     FinalRev -- "PASS" --> GateInt{"Join gate (B2-Integrate): pdk gate check --run <run_id> --sha <sha> --workflow issue-to-pr --gate integrate"}
-    GateInt -- "exit 0" --> Coord["Stage B3: coordinator (claude-sonnet-5-5, dedicated tab, /pr-create) — Verify preconditions, pdk gate check --gate push --sha <new-HEAD> exits 0 before every push, git push, gh pr create (Closes #N, Change, Verification, Archive), watch CI & bots"]
+    GateInt -- "exit 0" --> Coord["Stage B3: coordinator (claude-sonnet-5-5, dedicated tab, /pr-create) — Verify preconditions, pdk gate check --gate push --sha <HEAD> exits 0 before every push, git push, gh pr create (Closes #N, Change, Verification, Archive), watch CI & bots"]
     GateInt -- "exit 3 (gate failed) / 1 (runtime) / 2 (usage)" --> FinalRev
     Coord --> BotCheck{"Bot review findings?"}
 
