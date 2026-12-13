@@ -217,6 +217,329 @@ func TestResolveRepoKeyNonGit(t *testing.T) {
 	}
 }
 
+// stubRepoKeyGitCmd replaces the repoKeyGitCmd seam for the duration of a
+// test, mirroring stubRunCmd in seam_test.go.
+func stubRepoKeyGitCmd(t *testing.T, fn cmdRunner) {
+	t.Helper()
+	orig := repoKeyGitCmd
+	repoKeyGitCmd = fn
+	t.Cleanup(func() { repoKeyGitCmd = orig })
+}
+
+// ceilingGitDiscovery confines git's upward repository discovery to each
+// dir's parent so non-git fixtures can never resolve a key from an ancestor
+// repository of the test environment.
+func ceilingGitDiscovery(t *testing.T, dirs ...string) {
+	t.Helper()
+	parents := make([]string, 0, len(dirs))
+	for _, d := range dirs {
+		parents = append(parents, filepath.Dir(d))
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", strings.Join(parents, string(os.PathListSeparator)))
+}
+
+// wantCWDRepoKey computes the expected cwd-fallback "<name>-<sha256[:12]>"
+// key for a directory, mirroring ResolveRepoKeyOrCWD without reusing it.
+func wantCWDRepoKey(t *testing.T, dir string) string {
+	t.Helper()
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatalf("Abs(%s): %v", dir, err)
+	}
+	canonical, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%s): %v", abs, err)
+	}
+	return FormatRepoKey(filepath.Base(canonical), canonical)
+}
+
+func TestResolveRepoKeyOrCWDGitRepos(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("normal repo", func(t *testing.T) {
+		repo := initTestGitRepo(t, "sha1")
+		key, err := ResolveRepoKeyOrCWD(ctx, repo)
+		if err != nil {
+			t.Fatalf("ResolveRepoKeyOrCWD failed: %v", err)
+		}
+		want, err := ResolveRepoKey(ctx, repo)
+		if err != nil {
+			t.Fatalf("ResolveRepoKey failed: %v", err)
+		}
+		if key != want {
+			t.Fatalf("ResolveRepoKeyOrCWD = %q, want git key %q", key, want)
+		}
+	})
+
+	t.Run("linked worktree", func(t *testing.T) {
+		repo := initTestGitRepo(t, "sha1")
+		wt := filepath.Join(t.TempDir(), "linked-wt")
+		gitRun(t, repo, "worktree", "add", "--detach", wt)
+		keyRepo, err := ResolveRepoKeyOrCWD(ctx, repo)
+		if err != nil {
+			t.Fatalf("ResolveRepoKeyOrCWD(repo) failed: %v", err)
+		}
+		keyWt, err := ResolveRepoKeyOrCWD(ctx, wt)
+		if err != nil {
+			t.Fatalf("ResolveRepoKeyOrCWD(worktree) failed: %v", err)
+		}
+		if keyRepo != keyWt {
+			t.Fatalf("worktree key %q != main repo key %q", keyWt, keyRepo)
+		}
+	})
+
+	t.Run("bare repo", func(t *testing.T) {
+		bare := filepath.Join(t.TempDir(), "My.Repo.git")
+		initBareRepoAt(t, bare, "sha1")
+		key, err := ResolveRepoKeyOrCWD(ctx, bare)
+		if err != nil {
+			t.Fatalf("ResolveRepoKeyOrCWD failed: %v", err)
+		}
+		want, err := ResolveRepoKey(ctx, bare)
+		if err != nil {
+			t.Fatalf("ResolveRepoKey failed: %v", err)
+		}
+		if key != want {
+			t.Fatalf("ResolveRepoKeyOrCWD = %q, want git key %q", key, want)
+		}
+	})
+}
+
+func TestResolveRepoKeyOrCWDNonGit(t *testing.T) {
+	t.Setenv("HERDR_ENV", "")
+	ctx := context.Background()
+
+	t.Run("plain directory", func(t *testing.T) {
+		dir := t.TempDir()
+		ceilingGitDiscovery(t, dir)
+		key, err := ResolveRepoKeyOrCWD(ctx, dir)
+		if err != nil {
+			t.Fatalf("ResolveRepoKeyOrCWD failed: %v", err)
+		}
+		if want := wantCWDRepoKey(t, dir); key != want {
+			t.Fatalf("ResolveRepoKeyOrCWD = %q, want cwd key %q", key, want)
+		}
+	})
+
+	t.Run("empty dir defaults to cwd", func(t *testing.T) {
+		dir := t.TempDir()
+		ceilingGitDiscovery(t, dir)
+		t.Chdir(dir)
+		key, err := ResolveRepoKeyOrCWD(ctx, "")
+		if err != nil {
+			t.Fatalf("ResolveRepoKeyOrCWD failed: %v", err)
+		}
+		if want := wantCWDRepoKey(t, dir); key != want {
+			t.Fatalf("ResolveRepoKeyOrCWD = %q, want cwd key %q", key, want)
+		}
+	})
+
+	t.Run("symlinked directory resolves to target key", func(t *testing.T) {
+		target := filepath.Join(t.TempDir(), "real-dir")
+		if err := os.MkdirAll(target, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(t.TempDir(), "link-dir")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		ceilingGitDiscovery(t, target, link)
+		keyTarget, err := ResolveRepoKeyOrCWD(ctx, target)
+		if err != nil {
+			t.Fatalf("ResolveRepoKeyOrCWD(target) failed: %v", err)
+		}
+		keyLink, err := ResolveRepoKeyOrCWD(ctx, link)
+		if err != nil {
+			t.Fatalf("ResolveRepoKeyOrCWD(link) failed: %v", err)
+		}
+		if keyLink != keyTarget {
+			t.Fatalf("symlink key %q != target key %q", keyLink, keyTarget)
+		}
+	})
+
+	t.Run("special directory names", func(t *testing.T) {
+		for _, name := range []string{"My Repo日本", ".hidden", "...", strings.Repeat("a", 100)} {
+			dir := filepath.Join(t.TempDir(), name)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			ceilingGitDiscovery(t, dir)
+			key, err := ResolveRepoKeyOrCWD(ctx, dir)
+			if err != nil {
+				t.Fatalf("ResolveRepoKeyOrCWD(%q) failed: %v", name, err)
+			}
+			if want := wantCWDRepoKey(t, dir); key != want {
+				t.Fatalf("ResolveRepoKeyOrCWD(%q) = %q, want %q", name, key, want)
+			}
+		}
+	})
+
+	t.Run("non-english locale still falls back", func(t *testing.T) {
+		t.Setenv("LC_ALL", "ja_JP.UTF-8")
+		t.Setenv("LANGUAGE", "ja")
+		dir := t.TempDir()
+		ceilingGitDiscovery(t, dir)
+		key, err := ResolveRepoKeyOrCWD(ctx, dir)
+		if err != nil {
+			t.Fatalf("ResolveRepoKeyOrCWD failed under ja locale: %v", err)
+		}
+		if want := wantCWDRepoKey(t, dir); key != want {
+			t.Fatalf("ResolveRepoKeyOrCWD = %q, want cwd key %q", key, want)
+		}
+	})
+
+	t.Run("stub runner discovery error still falls back", func(t *testing.T) {
+		dir := t.TempDir()
+		ceilingGitDiscovery(t, dir)
+		stubRepoKeyGitCmd(t, func(context.Context, string, ...string) ([]byte, error) {
+			return nil, fmt.Errorf("git: exit status 128: fatal: not a git repository (or any of the parent directories): .git")
+		})
+		key, err := ResolveRepoKeyOrCWD(ctx, dir)
+		if err != nil {
+			t.Fatalf("ResolveRepoKeyOrCWD failed: %v", err)
+		}
+		if want := wantCWDRepoKey(t, dir); key != want {
+			t.Fatalf("ResolveRepoKeyOrCWD = %q, want cwd key %q", key, want)
+		}
+	})
+}
+
+func TestResolveRepoKeyOrCWDErrors(t *testing.T) {
+	t.Setenv("HERDR_ENV", "")
+	ctx := context.Background()
+
+	t.Run("corrupt gitfile does not fall back", func(t *testing.T) {
+		dir := t.TempDir()
+		ceilingGitDiscovery(t, dir)
+		if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("garbage\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ResolveRepoKeyOrCWD(ctx, dir); err == nil {
+			t.Fatal("ResolveRepoKeyOrCWD succeeded with corrupt .git, want error")
+		} else if !strings.Contains(err.Error(), "invalid gitfile format") {
+			t.Fatalf("error %q does not surface git's corrupt-.git diagnostic", err)
+		}
+	})
+
+	t.Run("dangling gitfile does not fall back", func(t *testing.T) {
+		dir := t.TempDir()
+		ceilingGitDiscovery(t, dir)
+		gitdir := filepath.Join(t.TempDir(), "missing-git-dir")
+		if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: "+gitdir+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := ResolveRepoKeyOrCWD(ctx, dir)
+		if err == nil {
+			t.Fatal("ResolveRepoKeyOrCWD fell back on a dangling .git gitfile")
+		}
+		// git's diagnostic wording differs across versions ("not a git
+		// repository: <path>" vs "gitfile does not point to a valid
+		// repository"), so accept the resolve wrapper plus any git failure
+		// marker rather than one exact message.
+		msg := err.Error()
+		gitFailed := strings.Contains(msg, "not a git repository") ||
+			strings.Contains(msg, "gitfile does not point to a valid repository") ||
+			strings.Contains(msg, "exit status 128") ||
+			strings.Contains(msg, "fatal:")
+		if !strings.Contains(msg, "resolve git common dir") || !gitFailed {
+			t.Fatalf("error %q does not surface git's dangling-gitfile diagnostic", err)
+		}
+	})
+
+	t.Run("dir named like git diagnostic does not false-positive", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "not a git repository (or any parent dirs)")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ceilingGitDiscovery(t, dir)
+		if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("garbage\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ResolveRepoKeyOrCWD(ctx, dir); err == nil {
+			t.Fatal("ResolveRepoKeyOrCWD fell back; the dir path phrase must not match git stderr")
+		}
+	})
+
+	t.Run("gitfile pointing at non-repo dir does not fall back", func(t *testing.T) {
+		dir := t.TempDir()
+		ceilingGitDiscovery(t, dir)
+		target := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: "+target+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ResolveRepoKeyOrCWD(ctx, dir); err == nil {
+			t.Fatal("ResolveRepoKeyOrCWD fell back on a .git gitfile targeting a non-repo dir")
+		}
+	})
+
+	t.Run("invalid GIT_DIR does not fall back", func(t *testing.T) {
+		dir := t.TempDir()
+		ceilingGitDiscovery(t, dir)
+		t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "not-a-repo"))
+		if _, err := ResolveRepoKeyOrCWD(ctx, dir); err == nil {
+			t.Fatal("ResolveRepoKeyOrCWD fell back with an invalid GIT_DIR")
+		}
+	})
+
+	t.Run("GIT_DIR suppresses fallback even on discovery message", func(t *testing.T) {
+		dir := t.TempDir()
+		ceilingGitDiscovery(t, dir)
+		t.Setenv("GIT_DIR", "/nonexistent-git-dir")
+		stubRepoKeyGitCmd(t, func(context.Context, string, ...string) ([]byte, error) {
+			return nil, fmt.Errorf("git: exit status 128: fatal: not a git repository (or any of the parent directories): .git")
+		})
+		if _, err := ResolveRepoKeyOrCWD(ctx, dir); err == nil {
+			t.Fatal("ResolveRepoKeyOrCWD fell back despite GIT_DIR being set")
+		}
+	})
+
+	t.Run("cancelled context does not fall back", func(t *testing.T) {
+		dir := t.TempDir()
+		ceilingGitDiscovery(t, dir)
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		if _, err := ResolveRepoKeyOrCWD(cancelled, dir); err == nil {
+			t.Fatal("ResolveRepoKeyOrCWD succeeded with cancelled context")
+		}
+	})
+
+	t.Run("dubious ownership runner error does not fall back", func(t *testing.T) {
+		dir := t.TempDir()
+		ceilingGitDiscovery(t, dir)
+		stubRepoKeyGitCmd(t, func(context.Context, string, ...string) ([]byte, error) {
+			return nil, fmt.Errorf("git -C %s rev-parse: exit status 128: fatal: detected dubious ownership in repository", dir)
+		})
+		if _, err := ResolveRepoKeyOrCWD(ctx, dir); err == nil {
+			t.Fatal("ResolveRepoKeyOrCWD fell back on a non-'not a git repository' error")
+		}
+	})
+
+	t.Run("cancelled context suppresses fallback even on git message", func(t *testing.T) {
+		dir := t.TempDir()
+		ceilingGitDiscovery(t, dir)
+		stubRepoKeyGitCmd(t, func(context.Context, string, ...string) ([]byte, error) {
+			return nil, fmt.Errorf("git: exit status 128: fatal: not a git repository")
+		})
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		if _, err := ResolveRepoKeyOrCWD(cancelled, dir); err == nil {
+			t.Fatal("ResolveRepoKeyOrCWD fell back despite cancelled context")
+		}
+	})
+}
+
+func TestRepoKeyGitCmdForcesCLocale(t *testing.T) {
+	t.Setenv("LC_ALL", "ja_JP.UTF-8")
+	t.Setenv("LANGUAGE", "ja")
+	out, err := repoKeyGitCmd(context.Background(), "sh", "-c", "printf '%s|%s' \"$LC_ALL\" \"$LANGUAGE\"")
+	if err != nil {
+		t.Fatalf("repoKeyGitCmd failed: %v", err)
+	}
+	if got := strings.TrimSpace(string(out)); got != "C|C" {
+		t.Fatalf("subprocess locale = %q, want %q", got, "C|C")
+	}
+}
+
 func TestFormatRepoKey(t *testing.T) {
 	canonical := "/canonical/git-common-dir"
 	sum := sha256.Sum256([]byte(canonical))

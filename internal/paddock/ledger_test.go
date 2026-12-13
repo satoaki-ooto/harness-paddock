@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -66,6 +68,17 @@ func ledgerAssertRootEmpty(t *testing.T, ledgerRoot string) {
 	if len(entries) != 0 {
 		t.Fatalf("expected no files under %q after rejected write, found %d", ledgerRoot, len(entries))
 	}
+}
+
+// ledgerSameEvent compares two events field-by-field. Event holds the Refs
+// slice, so it is no longer comparable with ==; slices.Equal treats nil and
+// empty refs as equal, matching omitempty round-trip semantics.
+func ledgerSameEvent(a, b Event) bool {
+	if !slices.Equal(a.Refs, b.Refs) {
+		return false
+	}
+	a.Refs, b.Refs = nil, nil
+	return reflect.DeepEqual(a, b)
 }
 
 func TestLedgerDefaultRootPrecedence(t *testing.T) {
@@ -224,7 +237,7 @@ func TestLedgerWriteEventFields(t *testing.T) {
 	if err := json.Unmarshal(data, &disk); err != nil {
 		t.Fatalf("event file does not unmarshal: %v", err)
 	}
-	if disk != got {
+	if !ledgerSameEvent(disk, got) {
 		t.Fatalf("on-disk event = %+v, want %+v", disk, got)
 	}
 
@@ -232,7 +245,7 @@ func TestLedgerWriteEventFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadRunEvents failed: %v", err)
 	}
-	if len(events) != 1 || events[0] != got {
+	if len(events) != 1 || !ledgerSameEvent(events[0], got) {
 		t.Fatalf("LoadRunEvents = %+v, want single event %+v", events, got)
 	}
 }
@@ -247,7 +260,7 @@ func TestLedgerWriteEventOmitsEmptyFields(t *testing.T) {
 	raw := string(data)
 	for _, key := range []string{`"wi_id"`, `"attempt_id"`, `"workflow"`, `"slot"`,
 		`"actor_role"`, `"origin_mode"`, `"pane_id"`, `"provenance"`, `"verdict"`,
-		`"commit_sha"`, `"target"`, `"summary"`} {
+		`"commit_sha"`, `"target"`, `"summary"`, `"memory_type"`, `"body"`, `"refs"`} {
 		if strings.Contains(raw, key) {
 			t.Fatalf("empty field %s must be omitted, got:\n%s", key, raw)
 		}
@@ -320,7 +333,7 @@ func TestLedgerLoadRunEventsSkipsNonEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadRunEvents failed: %v", err)
 	}
-	if len(events) != 1 || events[0] != want {
+	if len(events) != 1 || !ledgerSameEvent(events[0], want) {
 		t.Fatalf("LoadRunEvents = %+v, want single event %+v", events, want)
 	}
 }
@@ -476,5 +489,187 @@ func TestLedgerConcurrentWrites(t *testing.T) {
 	}
 	if jsonFiles != wantTotal {
 		t.Fatalf("events dir holds %d .json files, want %d", jsonFiles, wantTotal)
+	}
+}
+
+func TestLedgerWriteEventMemoryRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	in := Event{
+		RunID:      "run-1",
+		Kind:       "memory",
+		WorkItemID: "wi-1",
+		ActorRole:  "reviewer",
+		OriginMode: "fleet",
+		MemoryType: "nit",
+		Body:       "extract shared helper",
+		Refs:       []string{"internal/paddock/state.go:42", "docs/design/2026-12-13-shared-ledger-and-join-gates.md"},
+	}
+	got, path := ledgerMustWrite(t, root, ledgerTestRepoKey, in)
+
+	if got.SchemaVersion != LedgerSchemaVersion {
+		t.Fatalf("SchemaVersion = %d, want %d", got.SchemaVersion, LedgerSchemaVersion)
+	}
+	for _, f := range []struct {
+		name string
+		want string
+		got  string
+	}{
+		{"Kind", "memory", got.Kind},
+		{"MemoryType", "nit", got.MemoryType},
+		{"Body", "extract shared helper", got.Body},
+		{"RunID", "run-1", got.RunID},
+		{"WorkItemID", "wi-1", got.WorkItemID},
+		{"ActorRole", "reviewer", got.ActorRole},
+		{"OriginMode", "fleet", got.OriginMode},
+	} {
+		if f.got != f.want {
+			t.Fatalf("%s = %q, want %q", f.name, f.got, f.want)
+		}
+	}
+	if len(got.Refs) != 2 || got.Refs[0] != in.Refs[0] || got.Refs[1] != in.Refs[1] {
+		t.Fatalf("Refs = %v, want %v", got.Refs, in.Refs)
+	}
+	// Memory events must not carry verdict provenance fields.
+	if got.Provenance != "" || got.Verdict != "" || got.CommitSHA != "" || got.Target != "" || got.Summary != "" {
+		t.Fatalf("memory event carries verdict fields: %+v", got)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile(%q): %v", path, err)
+	}
+	raw := string(data)
+	for _, want := range []string{`"schema_version": 1`, `"kind": "memory"`, `"memory_type": "nit"`, `"body": "extract shared helper"`} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("event JSON missing %s:\n%s", want, raw)
+		}
+	}
+	for _, absent := range []string{`"provenance"`, `"verdict"`, `"commit_sha"`, `"target"`, `"summary"`} {
+		if strings.Contains(raw, absent) {
+			t.Fatalf("memory event must not contain %s:\n%s", absent, raw)
+		}
+	}
+	if !strings.HasSuffix(filepath.Base(path), "-memory.json") {
+		t.Fatalf("filename %q does not end with -memory.json", filepath.Base(path))
+	}
+
+	events, err := LoadRunEvents(root, ledgerTestRepoKey, "run-1")
+	if err != nil {
+		t.Fatalf("LoadRunEvents failed: %v", err)
+	}
+	if len(events) != 1 || !ledgerSameEvent(events[0], got) {
+		t.Fatalf("LoadRunEvents = %+v, want single event %+v", events, got)
+	}
+}
+
+func TestLedgerLoadAllRunEventsValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		root    string
+		repoKey string
+	}{
+		{"empty ledger root", "", ledgerTestRepoKey},
+		{"bad repo key", t.TempDir(), "BAD-KEY"},
+		{"repo key missing hash", t.TempDir(), "test-repo"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := LoadAllRunEvents(tt.root, tt.repoKey); err == nil {
+				t.Fatalf("LoadAllRunEvents(%q, %q) = nil error, want rejection", tt.root, tt.repoKey)
+			}
+		})
+	}
+}
+
+func TestLedgerLoadAllRunEventsMissingRuns(t *testing.T) {
+	for _, setup := range []string{"no root", "root only", "repo dir only"} {
+		t.Run(setup, func(t *testing.T) {
+			root := t.TempDir()
+			switch setup {
+			case "no root":
+				root = filepath.Join(t.TempDir(), "missing")
+			case "repo dir only":
+				if err := os.MkdirAll(filepath.Join(root, ledgerTestRepoKey), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			events, err := LoadAllRunEvents(root, ledgerTestRepoKey)
+			if err != nil {
+				t.Fatalf("LoadAllRunEvents failed: %v", err)
+			}
+			if events == nil || len(events) != 0 {
+				t.Fatalf("LoadAllRunEvents = %#v, want non-nil empty slice", events)
+			}
+		})
+	}
+}
+
+func TestLedgerLoadAllRunEventsSkipsInvalidEntries(t *testing.T) {
+	root := t.TempDir()
+	want, _ := ledgerMustWrite(t, root, ledgerTestRepoKey, ledgerTestEvent("run-1", "verdict"))
+	runsDir := filepath.Join(root, ledgerTestRepoKey, "runs")
+
+	// A non-directory entry and a dotfile directory must be skipped.
+	ledgerWriteRawFile(t, runsDir, "run-file", "junk")
+	ledgerWriteRawFile(t, filepath.Join(runsDir, ".hidden"), "x.json", "not json")
+	// Invalid run IDs (uppercase, spaces, traversal-ish) must be skipped even
+	// though they contain corrupt JSON that would fail LoadRunEvents.
+	for _, name := range []string{"Run-1", "run space", "..dots"} {
+		ledgerWriteRawFile(t, filepath.Join(runsDir, name), "bad.json", "not json")
+	}
+
+	events, err := LoadAllRunEvents(root, ledgerTestRepoKey)
+	if err != nil {
+		t.Fatalf("LoadAllRunEvents failed: %v", err)
+	}
+	if len(events) != 1 || !ledgerSameEvent(events[0], want) {
+		t.Fatalf("LoadAllRunEvents = %+v, want single event %+v", events, want)
+	}
+}
+
+func TestLedgerLoadAllRunEventsMultiRunOrder(t *testing.T) {
+	root := t.TempDir()
+	writeRaw := func(runID, fileName, eventID, kind, ts string) {
+		t.Helper()
+		dir := ledgerEventsDir(t, root, ledgerTestRepoKey, runID)
+		content := fmt.Sprintf(`{"schema_version":1,"event_id":%q,"kind":%q,"ts":%q,"run_id":%q}`, eventID, kind, ts, runID)
+		ledgerWriteRawFile(t, dir, fileName, content)
+	}
+	// Interleaved timestamps across two runs plus a same-ts event_id tiebreak;
+	// kinds are intentionally mixed (verdict + memory) since LoadAllRunEvents
+	// is unfiltered.
+	writeRaw("run-2", "a.json", "evt-b", "memory", "2026-01-01T00:00:01Z")
+	writeRaw("run-1", "b.json", "evt-a", "verdict", "2026-01-01T00:00:01Z")
+	writeRaw("run-1", "c.json", "evt-c", "memory", "2026-01-01T00:00:02Z")
+	writeRaw("run-2", "d.json", "evt-d", "verdict", "2026-01-01T00:00:03Z")
+
+	events, err := LoadAllRunEvents(root, ledgerTestRepoKey)
+	if err != nil {
+		t.Fatalf("LoadAllRunEvents failed: %v", err)
+	}
+	want := []string{"evt-a", "evt-b", "evt-c", "evt-d"}
+	if len(events) != len(want) {
+		t.Fatalf("LoadAllRunEvents returned %d events, want %d: %+v", len(events), len(want), events)
+	}
+	for i, id := range want {
+		if events[i].EventID != id {
+			t.Fatalf("events[%d].EventID = %q, want %q (full order: %v)", i, events[i].EventID, id, events)
+		}
+	}
+	kinds := map[string]string{}
+	for _, ev := range events {
+		kinds[ev.EventID] = ev.Kind
+	}
+	if kinds["evt-a"] != "verdict" || kinds["evt-b"] != "memory" || kinds["evt-c"] != "memory" || kinds["evt-d"] != "verdict" {
+		t.Fatalf("kinds not preserved across merge: %v", kinds)
+	}
+}
+
+func TestLedgerLoadAllRunEventsCorruptJSON(t *testing.T) {
+	root := t.TempDir()
+	ledgerWriteRawFile(t, ledgerEventsDir(t, root, ledgerTestRepoKey, "run-1"), "bad.json", `{"schema_version": 1,`)
+
+	if _, err := LoadAllRunEvents(root, ledgerTestRepoKey); err == nil {
+		t.Fatal("LoadAllRunEvents succeeded with corrupt event JSON, want failure")
 	}
 }
