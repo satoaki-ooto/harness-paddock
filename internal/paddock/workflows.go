@@ -10,14 +10,15 @@ import (
 )
 
 type WorkflowSpec struct {
-	Name        string            `json:"name"`
-	Scope       string            `json:"scope,omitempty"`
-	Description string            `json:"description"`
-	DefaultMode string            `json:"default_mode"`
-	Version     string            `json:"version,omitempty"`
-	Slots       map[string]string `json:"slots,omitempty"`
-	Body        string            `json:"body"`
-	Path        string            `json:"path"`
+	Name        string              `json:"name"`
+	Scope       string              `json:"scope,omitempty"`
+	Description string              `json:"description"`
+	DefaultMode string              `json:"default_mode"`
+	Version     string              `json:"version,omitempty"`
+	Slots       map[string]string   `json:"slots,omitempty"`
+	Gates       map[string][]string `json:"gates,omitempty"`
+	Body        string              `json:"body"`
+	Path        string              `json:"path"`
 }
 
 type WorkflowSource struct {
@@ -211,6 +212,18 @@ func parseWorkflowMarkdown(src, path, scope string) (WorkflowSpec, error) {
 		}
 		slots[strings.TrimPrefix(key, "slot_")] = v.str
 	}
+	var gates map[string][]string
+	for key, v := range kv {
+		if !strings.HasPrefix(key, "gate_") || v.kind != tomlStringArray {
+			continue
+		}
+		if gates == nil {
+			gates = make(map[string][]string)
+		}
+		// append into a fresh slice so a declared empty array [] stays a
+		// non-nil []string{} (JSON "[]", not "null") for ValidateWorkflow.
+		gates[strings.TrimPrefix(key, "gate_")] = append([]string{}, v.list...)
+	}
 	return WorkflowSpec{
 		Name:        str("name"),
 		Scope:       scope,
@@ -218,6 +231,7 @@ func parseWorkflowMarkdown(src, path, scope string) (WorkflowSpec, error) {
 		DefaultMode: mode,
 		Version:     str("version"),
 		Slots:       slots,
+		Gates:       gates,
 		Body:        strings.Join(lines[end+1:], "\n"),
 		Path:        path,
 	}, nil
@@ -294,6 +308,11 @@ func validateWorkflowFrontmatter(kv map[string]tomlValue) error {
 	sort.Strings(keys)
 	for _, k := range keys {
 		v := kv[k]
+		// gate_<name> must be checked before the tomlString continue below:
+		// a plain-string gate value is a type error, not a skipped string.
+		if strings.HasPrefix(k, "gate_") && v.kind != tomlStringArray {
+			return fmt.Errorf("line %d: frontmatter key %q expects string array", v.line, k)
+		}
 		if v.kind == tomlString {
 			continue
 		}
@@ -442,6 +461,7 @@ func validateWorkflow(wf WorkflowSpec, roleNames map[string]bool) []WorkflowIssu
 		add("invalid default_mode %q: must be \"fleet\" or \"swarm\"", wf.DefaultMode)
 	}
 	validateSlotBindings(wf, roleNames, add)
+	workflowGateValidateDeclarations(wf, roleNames, add)
 	for _, slot := range undeclaredForSlots(wf) {
 		add("## for: heading references undeclared slot %q", slot)
 	}
@@ -464,6 +484,54 @@ func validateSlotBindings(wf WorkflowSpec, roleNames map[string]bool, add func(s
 		case !roleNames[role]:
 			add("slot %q references unknown role %q", slot, role)
 		}
+	}
+}
+
+// workflowGateValidateDeclarations checks every gate_<name> declaration:
+// the gate name must be a valid identifier, the requirement list must be
+// non-empty and free of duplicates, and each "<role>:<result>" entry must
+// name a known role with result "pass".
+func workflowGateValidateDeclarations(wf WorkflowSpec, roleNames map[string]bool, add func(string, ...any)) {
+	names := make([]string, 0, len(wf.Gates))
+	for name := range wf.Gates {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		entries := wf.Gates[name]
+		if ValidateIdentifier(name) != nil {
+			add("invalid gate name %q: must match %s", name, paddockIdentPattern)
+		}
+		if len(entries) == 0 {
+			add("gate %q must declare at least one requirement", name)
+			continue
+		}
+		seen := make(map[string]bool, len(entries))
+		for _, entry := range entries {
+			if seen[entry] {
+				add("gate %q has duplicate requirement %q", name, entry)
+				continue
+			}
+			seen[entry] = true
+			workflowGateValidateEntry(name, entry, roleNames, add)
+		}
+	}
+}
+
+// workflowGateValidateEntry validates one "<role>:<result>" gate requirement,
+// splitting on the last ':' so role names may themselves contain ':'.
+func workflowGateValidateEntry(gate, entry string, roleNames map[string]bool, add func(string, ...any)) {
+	idx := strings.LastIndex(entry, ":")
+	if idx <= 0 || idx == len(entry)-1 {
+		add("gate %q has malformed requirement %q: expected \"<role>:<result>\"", gate, entry)
+		return
+	}
+	role, result := entry[:idx], entry[idx+1:]
+	switch {
+	case !roleNames[role]:
+		add("gate %q requirement %q references unknown role %q", gate, entry, role)
+	case result != "pass":
+		add("gate %q requirement %q has unsupported result %q: must be \"pass\"", gate, entry, result)
 	}
 }
 

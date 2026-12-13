@@ -588,6 +588,179 @@ func TestWorkflowCLIValidateSingleName(t *testing.T) {
 	}
 }
 
+func writeGateWorkflowDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeWorkflowMD(t, dir, "gated.md", "+++\n"+
+		"name = \"gated\"\n"+
+		"description = \"Gated workflow\"\n"+
+		"slot_reviewer = \"reviewer\"\n"+
+		"gate_integrate = [\"reviewer:pass\"]\n"+
+		"gate_push = [\"reviewer:pass\", \"coder:pass\"]\n"+
+		"gate_empty = []\n"+
+		"+++\n"+cliWorkflowBody)
+	return dir
+}
+
+func TestWorkflowGateCLIGetJSON(t *testing.T) {
+	dir := writeGateWorkflowDir(t)
+
+	code, stdout, _ := execWorkflow("get", "gated", "--json", "--workflows-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	var spec paddock.WorkflowSpec
+	if err := json.Unmarshal([]byte(stdout), &spec); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout)
+	}
+	wantGates := map[string][]string{
+		"integrate": {"reviewer:pass"},
+		"push":      {"reviewer:pass", "coder:pass"},
+		"empty":     {},
+	}
+	if len(spec.Gates) != len(wantGates) {
+		t.Fatalf("Gates = %v, want %v", spec.Gates, wantGates)
+	}
+	for name, want := range wantGates {
+		got := spec.Gates[name]
+		if len(got) != len(want) {
+			t.Fatalf("Gates[%q] = %v, want %v", name, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("Gates[%q] = %v, want %v", name, got, want)
+			}
+		}
+	}
+	// A declared empty array must surface as [] (non-nil), never null.
+	if spec.Gates["empty"] == nil {
+		t.Fatal("Gates[\"empty\"] is nil, want non-nil empty slice")
+	}
+	if !strings.Contains(stdout, `"gates"`) || !strings.Contains(stdout, `"empty": []`) {
+		t.Fatalf("JSON output missing gates map or empty array:\n%s", stdout)
+	}
+
+	// A workflow without gate_ keys omits "gates" entirely (omitempty).
+	code, stdout, _ = execWorkflow("get", "sample", "--json", "--workflows-dir", writeCLIWorkflowDir(t))
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(stdout), &raw); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout)
+	}
+	if _, ok := raw["gates"]; ok {
+		t.Fatalf("unexpected \"gates\" key for workflow without gates:\n%s", stdout)
+	}
+}
+
+func TestWorkflowGateCLIGetText(t *testing.T) {
+	dir := writeGateWorkflowDir(t)
+
+	code, stdout, _ := execWorkflow("get", "gated", "--workflows-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	want := "gates: empty=[], integrate=[reviewer:pass], push=[reviewer:pass, coder:pass]\n"
+	if !strings.Contains(stdout, want) {
+		t.Fatalf("text output missing %q:\n%s", want, stdout)
+	}
+
+	// No gates renders as "-".
+	code, stdout, _ = execWorkflow("get", "sample", "--workflows-dir", writeCLIWorkflowDir(t))
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if !strings.Contains(stdout, "gates: -\n") {
+		t.Fatalf("text output missing \"gates: -\":\n%s", stdout)
+	}
+}
+
+func TestWorkflowGateCLIValidate(t *testing.T) {
+	roleDir := writeCLIRoleDir(t)
+
+	gateFrontmatter := func(value string) string {
+		return "+++\n" +
+			"name = \"gated\"\n" +
+			"description = \"Gated workflow\"\n" +
+			value + "\n" +
+			"+++\nbody\n"
+	}
+
+	tests := []struct {
+		name    string
+		value   string
+		want    int
+		wantOut []string
+	}{
+		{
+			name:    "valid gates",
+			value:   "gate_integrate = [\"reviewer:pass\", \"coder:pass\"]",
+			want:    0,
+			wantOut: []string{"ok: gated"},
+		},
+		{
+			name:    "non-array gate value",
+			value:   "gate_integrate = \"reviewer:pass\"",
+			want:    1,
+			wantOut: []string{`key "gate_integrate" expects string array`},
+		},
+		{
+			name:    "empty gate array",
+			value:   "gate_integrate = []",
+			want:    1,
+			wantOut: []string{`gate "integrate" must declare at least one requirement`},
+		},
+		{
+			name:    "duplicate requirements",
+			value:   "gate_integrate = [\"reviewer:pass\", \"reviewer:pass\"]",
+			want:    1,
+			wantOut: []string{`gate "integrate" has duplicate requirement "reviewer:pass"`},
+		},
+		{
+			name:    "invalid gate name",
+			value:   "gate_BadGate = [\"reviewer:pass\"]",
+			want:    1,
+			wantOut: []string{`invalid gate name "BadGate"`},
+		},
+		{
+			name:    "unknown role",
+			value:   "gate_integrate = [\"ghost:pass\"]",
+			want:    1,
+			wantOut: []string{`unknown role "ghost"`},
+		},
+		{
+			name:    "non-pass result",
+			value:   "gate_integrate = [\"reviewer:fail\"]",
+			want:    1,
+			wantOut: []string{`unsupported result "fail"`},
+		},
+		{
+			name:    "malformed requirement",
+			value:   "gate_integrate = [\"reviewer\"]",
+			want:    1,
+			wantOut: []string{`malformed requirement "reviewer"`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wfDir := t.TempDir()
+			writeWorkflowMD(t, wfDir, "gated.md", gateFrontmatter(tt.value))
+
+			code, stdout, stderr := execWorkflow("validate", "--workflows-dir", wfDir, "--roles-dir", roleDir)
+			if code != tt.want {
+				t.Fatalf("exit code = %d, want %d\nstdout:\n%s\nstderr:\n%s", code, tt.want, stdout, stderr)
+			}
+			out := stdout + stderr
+			for _, want := range tt.wantOut {
+				if !strings.Contains(out, want) {
+					t.Fatalf("output missing %q:\nstdout:\n%s\nstderr:\n%s", want, stdout, stderr)
+				}
+			}
+		})
+	}
+}
+
 func TestWorkflowCLIValidateStarterWorkflow(t *testing.T) {
 	// The shipped starter workflow must stay valid in CI: point --workflows-dir
 	// at the repo's .paddock/workflows and --roles-dir at stub roles covering

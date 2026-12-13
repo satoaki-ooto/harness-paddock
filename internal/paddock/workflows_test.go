@@ -858,6 +858,264 @@ description = "b"`, "beta body\n"))
 	}
 }
 
+func TestWorkflowGateParseDeclarations(t *testing.T) {
+	dir := t.TempDir()
+	writeWorkflowFile(t, dir, "gated.md", workflowDoc(`name = "gated"
+description = "Gated workflow"
+slot_reviewer = "reviewer-role"
+gate_integrate = ["reviewer-role:pass"]
+gate_push = ["reviewer-role:pass", "tech-lead:pass"]
+gate_empty = []`, "# Gated\n"))
+	writeWorkflowFile(t, dir, "ungated.md", workflowDoc(`name = "ungated"
+description = "No gates"`, "# Ungated\n"))
+
+	specs, err := LoadWorkflowSpecsFromSources([]WorkflowSource{{Dir: dir, Scope: "project"}})
+	if err != nil {
+		t.Fatalf("LoadWorkflowSpecsFromSources failed: %v", err)
+	}
+	if len(specs) != 2 {
+		t.Fatalf("got %d specs, want 2", len(specs))
+	}
+	// Sorted by name: gated < ungated.
+	gated := specs[0]
+	wantGates := map[string][]string{
+		"integrate": {"reviewer-role:pass"},
+		"push":      {"reviewer-role:pass", "tech-lead:pass"},
+		"empty":     {},
+	}
+	for name, want := range wantGates {
+		got, ok := gated.Gates[name]
+		if !ok {
+			t.Fatalf("Gates missing %q: %v", name, gated.Gates)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("Gates[%q] = %v, want %v", name, got, want)
+		}
+	}
+	// A declared empty array must stay non-nil so it JSON-encodes as [] and
+	// ValidateWorkflow can still reject it via len(entries) == 0.
+	if gated.Gates["empty"] == nil {
+		t.Fatal("Gates[\"empty\"] is nil, want non-nil empty slice")
+	}
+	if len(gated.Gates) != len(wantGates) {
+		t.Fatalf("Gates = %v, want %v", gated.Gates, wantGates)
+	}
+
+	ungated := specs[1]
+	if ungated.Gates != nil {
+		t.Fatalf("Gates = %v, want nil for workflow without gate_ keys", ungated.Gates)
+	}
+}
+
+func TestWorkflowGateFrontmatterTypeError(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    []string
+	}{
+		{
+			name: "gate value as plain string",
+			content: workflowDoc(`name = "x"
+description = "d"
+gate_review = "reviewer:pass"`, "body\n"),
+			want: []string{`key "gate_review" expects string array`},
+		},
+		{
+			name: "gate value as multiline string",
+			content: workflowDoc(`name = "x"
+description = "d"
+gate_review = """reviewer:pass"""`, "body\n"),
+			want: []string{`key "gate_review" expects string array`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := writeWorkflowFile(t, dir, "wf.md", tt.content)
+			_, err := LoadWorkflowSpecsFromSources([]WorkflowSource{{Dir: dir, Scope: "project"}})
+			if err == nil {
+				t.Fatal("expected error, got nil")
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Fatalf("error %q does not contain %q", err.Error(), w)
+				}
+			}
+			if !strings.Contains(err.Error(), path) {
+				t.Fatalf("error %q does not mention file path %q", err.Error(), path)
+			}
+		})
+	}
+}
+
+func TestWorkflowGateValidateFailures(t *testing.T) {
+	roles := []RoleSpec{{Name: "reviewer"}, {Name: "tech-lead"}, {Name: "a:b"}}
+	base := WorkflowSpec{
+		Name:        "gated",
+		Description: "d",
+		DefaultMode: "fleet",
+		Path:        "/tmp/gated.md",
+	}
+	tests := []struct {
+		name    string
+		gates   map[string][]string
+		wantSub []string
+	}{
+		{
+			name:  "valid gates",
+			gates: map[string][]string{"integrate": {"reviewer:pass"}, "push": {"reviewer:pass", "tech-lead:pass"}},
+		},
+		{
+			name:  "role name containing colon splits on last colon",
+			gates: map[string][]string{"g": {"a:b:pass"}},
+		},
+		{
+			name:    "empty gate array",
+			gates:   map[string][]string{"empty": {}},
+			wantSub: []string{`gate "empty" must declare at least one requirement`},
+		},
+		{
+			name:    "nil gate slice",
+			gates:   map[string][]string{"empty": nil},
+			wantSub: []string{`gate "empty" must declare at least one requirement`},
+		},
+		{
+			name:    "duplicate requirement",
+			gates:   map[string][]string{"g": {"reviewer:pass", "reviewer:pass"}},
+			wantSub: []string{`gate "g" has duplicate requirement "reviewer:pass"`},
+		},
+		{
+			name:    "invalid gate name uppercase",
+			gates:   map[string][]string{"BadGate": {"reviewer:pass"}},
+			wantSub: []string{`invalid gate name "BadGate"`},
+		},
+		{
+			name:    "invalid gate name leading dot",
+			gates:   map[string][]string{".hidden": {"reviewer:pass"}},
+			wantSub: []string{`invalid gate name ".hidden"`},
+		},
+		{
+			name:    "invalid gate name empty",
+			gates:   map[string][]string{"": {"reviewer:pass"}},
+			wantSub: []string{"invalid gate name"},
+		},
+		{
+			name:    "invalid gate name too long",
+			gates:   map[string][]string{strings.Repeat("a", 65): {"reviewer:pass"}},
+			wantSub: []string{"invalid gate name"},
+		},
+		{
+			name:    "unknown role",
+			gates:   map[string][]string{"g": {"ghost:pass"}},
+			wantSub: []string{`gate "g" requirement "ghost:pass" references unknown role "ghost"`},
+		},
+		{
+			name:    "non-pass result",
+			gates:   map[string][]string{"g": {"reviewer:fail"}},
+			wantSub: []string{`gate "g" requirement "reviewer:fail" has unsupported result "fail"`},
+		},
+		{
+			name:    "colon role with non-pass result",
+			gates:   map[string][]string{"g": {"a:b:fail"}},
+			wantSub: []string{`unsupported result "fail"`},
+		},
+		{
+			name:    "malformed missing colon",
+			gates:   map[string][]string{"g": {"reviewer"}},
+			wantSub: []string{`gate "g" has malformed requirement "reviewer"`},
+		},
+		{
+			name:    "malformed empty role",
+			gates:   map[string][]string{"g": {":pass"}},
+			wantSub: []string{`gate "g" has malformed requirement ":pass"`},
+		},
+		{
+			name:    "malformed empty result",
+			gates:   map[string][]string{"g": {"reviewer:"}},
+			wantSub: []string{`gate "g" has malformed requirement "reviewer:"`},
+		},
+		{
+			name:    "malformed empty entry",
+			gates:   map[string][]string{"g": {""}},
+			wantSub: []string{`gate "g" has malformed requirement ""`},
+		},
+		{
+			name: "issues across multiple gates stay attributed",
+			gates: map[string][]string{
+				"aaa": {"ghost:pass"},
+				"zzz": {"reviewer:fail", "reviewer:fail"},
+			},
+			wantSub: []string{
+				`gate "aaa" requirement "ghost:pass" references unknown role`,
+				`gate "zzz" has duplicate requirement "reviewer:fail"`,
+				`gate "zzz" requirement "reviewer:fail" has unsupported result "fail"`,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := base
+			spec.Gates = tt.gates
+			issues := ValidateWorkflow(spec, roles)
+			if tt.wantSub == nil {
+				if len(issues) != 0 {
+					t.Fatalf("expected no issues, got: %+v", issues)
+				}
+				return
+			}
+			if len(issues) == 0 {
+				t.Fatalf("expected issues containing %v, got none", tt.wantSub)
+			}
+			for _, want := range tt.wantSub {
+				found := false
+				for _, is := range issues {
+					if strings.Contains(is.Message, want) {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Fatalf("no issue contains %q in %+v", want, issues)
+				}
+			}
+			for _, is := range issues {
+				if is.Workflow != WorkflowDisplayName(spec) || is.Path != spec.Path {
+					t.Fatalf("issue missing workflow/path context: %+v", is)
+				}
+			}
+		})
+	}
+}
+
+func TestWorkflowGateEndToEndFile(t *testing.T) {
+	dir := t.TempDir()
+	writeWorkflowFile(t, dir, "gated.md", workflowDoc(`name = "gated"
+description = "Gated workflow"
+gate_integrate = ["reviewer:pass", "tech-lead:pass"]`, "body\n"))
+
+	specs, err := LoadWorkflowSpecsFromSources([]WorkflowSource{{Dir: dir, Scope: "project"}})
+	if err != nil {
+		t.Fatalf("LoadWorkflowSpecsFromSources failed: %v", err)
+	}
+	roles := []RoleSpec{{Name: "reviewer"}, {Name: "tech-lead"}}
+	if issues := ValidateWorkflows(specs, roles); len(issues) != 0 {
+		t.Fatalf("expected no issues, got: %+v", issues)
+	}
+
+	// Same file with an unknown role fails validation end to end.
+	writeWorkflowFile(t, dir, "gated.md", workflowDoc(`name = "gated"
+description = "Gated workflow"
+gate_integrate = ["ghost:pass"]`, "body\n"))
+	specs, err = LoadWorkflowSpecsFromSources([]WorkflowSource{{Dir: dir, Scope: "project"}})
+	if err != nil {
+		t.Fatalf("LoadWorkflowSpecsFromSources failed: %v", err)
+	}
+	issues := ValidateWorkflows(specs, roles)
+	if len(issues) != 1 || !strings.Contains(issues[0].Message, `unknown role "ghost"`) {
+		t.Fatalf("expected unknown role issue, got: %+v", issues)
+	}
+}
+
 func TestLoadWorkflowSpecsSortedByName(t *testing.T) {
 	dir := t.TempDir()
 	writeWorkflowFile(t, dir, "zeta.md", workflowDoc(`name = "zeta"
