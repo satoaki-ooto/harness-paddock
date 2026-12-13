@@ -499,6 +499,11 @@ func TestWriteSpawnResultLiveText(t *testing.T) {
 			mutate: func(r *paddock.SpawnResult) { r.TabLabel = "a\x1b]0;pwn\x07" },
 			want:   "spawned role=coder kind=claude launcher=herdr-agent workspace=w1 tab=t1 pane=p1 agent=coder-p1 tab_label=a\\x1b]0;pwn\\a\n",
 		},
+		{
+			name:   "role and kind control chars are escaped",
+			mutate: func(r *paddock.SpawnResult) { r.Role = "ev\x1bil"; r.Kind = "cl\u009bude" },
+			want:   "spawned role=ev\\x1bil kind=cl\\u009bude launcher=herdr-agent workspace=w1 tab=t1 pane=p1 agent=coder-p1\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -520,7 +525,7 @@ func TestWriteSpawnResultLiveText(t *testing.T) {
 func TestWriteSpawnResultJSONTabFields(t *testing.T) {
 	res := paddock.SpawnResult{
 		WorkspaceID: "w1", TabID: "t-1", TabLabel: "rev\tiew\x1b",
-		PaneID: "p1", AgentName: "coder-p1", Kind: "claude", Role: "coder", Launcher: "herdr-agent",
+		PaneID: "p1", AgentName: "coder-p1", Kind: "cl\u009bude", Role: "ev\x1bil", Launcher: "herdr-agent",
 	}
 	var buf bytes.Buffer
 	if err := writeSpawnResult(&buf, res, true); err != nil {
@@ -532,6 +537,9 @@ func TestWriteSpawnResultJSONTabFields(t *testing.T) {
 	}
 	if decoded.TabID != "t-1" || decoded.TabLabel != "rev\tiew\x1b" {
 		t.Fatalf("JSON must carry raw tab_id/tab_label, got %+v", decoded)
+	}
+	if decoded.Role != "ev\x1bil" || decoded.Kind != "cl\u009bude" {
+		t.Fatalf("JSON must carry raw role/kind, got %+v", decoded)
 	}
 	if !strings.Contains(buf.String(), `"tab_id": "t-1"`) || !strings.Contains(buf.String(), `"tab_label"`) {
 		t.Fatalf("JSON output missing tab fields:\n%s", buf.String())
@@ -678,6 +686,68 @@ default_kind = "claude"
 			t.Fatalf("expected stub herdr api snapshot call, got log:\n%s", log)
 		}
 	})
+}
+
+func TestSpawnNonNativeTaskFailsBeforeSideEffects(t *testing.T) {
+	tests := []struct {
+		name   string
+		kind   string
+		dryRun bool
+	}{
+		{name: "pig dry-run", kind: "pig", dryRun: true},
+		{name: "pig live", kind: "pig", dryRun: false},
+		{name: "octet dry-run", kind: "octet", dryRun: true},
+		{name: "octet live", kind: "octet", dryRun: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := writeSpawnRoleDir(t, fmt.Sprintf("name = \"worker\"\ndefault_kind = %q\n", tt.kind))
+			fakeBin := writeFakeHerdr(t)
+			t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			stateFile := filepath.Join(t.TempDir(), "state.json")
+			if err := os.WriteFile(stateFile, []byte("{}\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(stateFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			args := []string{
+				"--role", "worker", "--roles-dir", dir,
+				"--state-file", stateFile,
+				"--target", "tab",
+				"--task", "do work",
+			}
+			if tt.dryRun {
+				args = append(args, "--dry-run")
+			}
+			code, stdout, stderr := runSpawnEnv(t, "pdk", args, map[string]string{
+				"HERDR_ENV":          "1",
+				"HERDR_WORKSPACE_ID": "ws-test-caller",
+			})
+			if code != 1 {
+				t.Fatalf("exit code = %d, want 1\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+			}
+			if stdout != "" {
+				t.Fatalf("expected empty stdout, got:\n%s", stdout)
+			}
+			wantStderr := fmt.Sprintf("pdk spawn: --task auto-prompt is only supported for Herdr-native agents (not %q); use pane directly or pass prompt via --\n", tt.kind)
+			if stderr != wantStderr {
+				t.Fatalf("stderr = %q, want %q", stderr, wantStderr)
+			}
+			if log := fakeHerdrLog(t, fakeBin); log != "" {
+				t.Fatalf("fail-fast must happen before any herdr call, got log:\n%s", log)
+			}
+			after, err := os.ReadFile(stateFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(before) != string(after) {
+				t.Fatalf("state.json must not be mutated on fail-fast (before %q, after %q)", before, after)
+			}
+		})
+	}
 }
 
 func TestSpawnHelpTextPlacementFlags(t *testing.T) {
@@ -829,5 +899,37 @@ default_kind = "claude"
 				t.Fatalf("stderr %q does not contain %q", stderr, tt.wantStderr)
 			}
 		})
+	}
+}
+
+func TestSpawnDryRunTextEscapesRoleMetadata(t *testing.T) {
+	dir := writeSpawnRoleDir(t, `name = "ev\u001bil"
+default_kind = "claude"
+`)
+	code, stdout, stderr := runSpawnCapture(t, "pdk", []string{
+		"--role", "ev\x1bil", "--roles-dir", dir, "--dry-run",
+	})
+	if code != 0 {
+		t.Fatalf("runSpawn exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if !strings.HasPrefix(stdout, "dry-run: role=ev\\x1bil kind=claude launcher=herdr-agent\n") {
+		t.Fatalf("dry-run header must escape the role name:\n%q", stdout)
+	}
+	if strings.Contains(stdout, "\x1b") {
+		t.Fatalf("stdout contains raw ESC:\n%q", stdout)
+	}
+}
+
+func TestWriteSpawnResultDryRunTextEscapesRoleKind(t *testing.T) {
+	res := paddock.SpawnResult{
+		DryRun: true, Role: "ev\x1bil", Kind: "cl\u009bude", Launcher: "herdr-agent",
+	}
+	var buf bytes.Buffer
+	if err := writeSpawnResult(&buf, res, false); err != nil {
+		t.Fatalf("writeSpawnResult failed: %v", err)
+	}
+	want := "dry-run: role=ev\\x1bil kind=cl\\u009bude launcher=herdr-agent\n"
+	if buf.String() != want {
+		t.Fatalf("output = %q, want %q", buf.String(), want)
 	}
 }

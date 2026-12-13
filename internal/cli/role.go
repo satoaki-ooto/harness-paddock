@@ -111,7 +111,12 @@ func writeRoleSpecs(w io.Writer, specs []paddock.RoleSpec, asJSON bool) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ROLE\tSCOPE\tDEFAULT_KIND\tDESCRIPTION\tPATH")
 	for _, s := range specs {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.Name, dashIfEmpty(s.Scope), dashIfEmpty(s.DefaultKind), dashIfEmpty(s.Description), s.Path)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
+			escapeForTerminal(s.Name),
+			escapeForTerminal(dashIfEmpty(s.Scope)),
+			escapeForTerminal(dashIfEmpty(s.DefaultKind)),
+			escapeForTerminal(dashIfEmpty(s.Description)),
+			escapeForTerminal(s.Path))
 	}
 	return tw.Flush()
 }
@@ -172,7 +177,15 @@ func writeRoleSpec(w io.Writer, spec paddock.RoleSpec, opts roleGetOptions) erro
 		extraArgs = escapeForTerminal(paddock.ShellJoin(spec.ExtraArgs))
 	}
 	_, err := fmt.Fprintf(w, "name: %s\nscope: %s\ndefault_kind: %s\nmodel: %s\neffort: %s\nextra_args: %s\ndescription: %s\npath: %s\n\n%s\n",
-		spec.Name, dashIfEmpty(spec.Scope), dashIfEmpty(spec.DefaultKind), dashIfEmpty(spec.Model), dashIfEmpty(spec.Effort), extraArgs, dashIfEmpty(spec.Description), spec.Path, spec.Instructions)
+		escapeForTerminal(spec.Name),
+		escapeForTerminal(dashIfEmpty(spec.Scope)),
+		escapeForTerminal(dashIfEmpty(spec.DefaultKind)),
+		escapeForTerminal(dashIfEmpty(spec.Model)),
+		escapeForTerminal(dashIfEmpty(spec.Effort)),
+		extraArgs,
+		escapeForTerminal(dashIfEmpty(spec.Description)),
+		escapeForTerminal(spec.Path),
+		escapeMultilineForTerminal(spec.Instructions))
 	return err
 }
 

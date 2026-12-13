@@ -210,6 +210,24 @@ func TestVerdictSubcommandDispatch(t *testing.T) {
 	}
 }
 
+func TestGateSubcommandDispatch(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run("pdk", []string{"gate"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("pdk gate exit code = %d, want 0\nstderr:\n%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "gate check") {
+		t.Fatalf("pdk gate usage missing check subcommand:\n%s", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = Run("pdk", []string{"gate", "bogus"}, &stdout, &stderr)
+	if code != 2 {
+		t.Fatalf("pdk gate bogus exit code = %d, want 2\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestMemorySubcommandDispatch(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := Run("pdk", []string{"memory"}, &stdout, &stderr)

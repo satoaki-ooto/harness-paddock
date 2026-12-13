@@ -48,6 +48,8 @@ func Run(prog string, args []string, stdout, stderr io.Writer) int {
 		return runSkill(prog, args[1:], stdout, stderr)
 	case "verdict":
 		return runVerdict(prog, args[1:], stdout, stderr)
+	case "gate":
+		return runGate(prog, args[1:], stdout, stderr)
 	case "memory":
 		return runMemory(prog, args[1:], stdout, stderr)
 	default:
@@ -58,7 +60,7 @@ func Run(prog string, args []string, stdout, stderr io.Writer) int {
 }
 
 func printUsage(prog string, w io.Writer) {
-	fmt.Fprintf(w, "Usage:\n  %s <subcommand> [flags]\n\nSubcommands:\n  list    List Herdr workspaces, tabs, panes, agents, and roles\n  context  Print the calling pane's verified role/run identity\n  role    Inspect and assign roles (list, get, set, unset)\n  workflow  Inspect and validate workflow definitions (list, get, validate)\n  spawn   Launch a role-assigned agent in a worktree or sibling pane\n  close   Close a managed pane/agent and remove it from state.json\n  skill   Manage the embedded agent skill (print, install, uninstall)\n  verdict Record and list review verdicts in the shared event ledger\n  memory  Record and list derived project memory in the shared event ledger\n", prog)
+	fmt.Fprintf(w, "Usage:\n  %s <subcommand> [flags]\n\nSubcommands:\n  list    List Herdr workspaces, tabs, panes, agents, and roles\n  context  Print the calling pane's verified role/run identity\n  role    Inspect and assign roles (list, get, set, unset)\n  workflow  Inspect and validate workflow definitions (list, get, validate)\n  spawn   Launch a role-assigned agent in a worktree or sibling pane\n  close   Close a managed pane/agent and remove it from state.json\n  skill   Manage the embedded agent skill (print, install, uninstall)\n  verdict Record and list review verdicts in the shared event ledger\n  gate    Evaluate join gate verdicts for a run/commit (check)\n  memory  Record and list derived project memory in the shared event ledger\n", prog)
 }
 
 func runList(prog string, args []string, stdout, stderr io.Writer) int {
@@ -144,14 +146,31 @@ func dashIfEmpty(s string) string {
 	return s
 }
 
-// escapeForTerminal escapes control and non-graphic runes for safe display;
-// --json output intentionally preserves the raw values.
+// escapeForTerminal escapes control and non-graphic runes for safe single-line
+// display; --json output intentionally preserves the raw values.
 func escapeForTerminal(s string) string {
+	return escapeRunes(s, false)
+}
+
+// escapeMultilineForTerminal is escapeForTerminal for multi-line text bodies
+// rendered to a terminal: it preserves LF and TAB (the body's line structure)
+// while escaping every other control or non-graphic rune. Role instructions
+// use it today; the workflow body should follow the same convention.
+func escapeMultilineForTerminal(s string) string {
+	return escapeRunes(s, true)
+}
+
+// escapeRunes copies graphic runes and rewrites everything else as its Go
+// escape form (\xNN for invalid UTF-8 bytes); preserveLineWhitespace keeps raw
+// newlines and tabs instead of escaping them.
+func escapeRunes(s string, preserveLineWhitespace bool) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for i := 0; i < len(s); {
 		r, size := utf8.DecodeRuneInString(s[i:])
 		switch {
+		case preserveLineWhitespace && (r == '\n' || r == '\t'):
+			b.WriteRune(r)
 		case r == utf8.RuneError && size == 1:
 			b.WriteString(fmt.Sprintf("\\x%02x", s[i]))
 		case unicode.IsGraphic(r):

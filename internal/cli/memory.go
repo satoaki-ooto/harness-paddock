@@ -24,18 +24,6 @@ type memoryListOptions struct {
 	asJSON bool
 }
 
-// stringSliceFlag collects a repeatable string flag (e.g. --ref a --ref b).
-type stringSliceFlag []string
-
-func (s *stringSliceFlag) String() string {
-	return strings.Join(*s, ",")
-}
-
-func (s *stringSliceFlag) Set(v string) error {
-	*s = append(*s, v)
-	return nil
-}
-
 func runMemory(prog string, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		printMemoryUsage(prog, stdout)

@@ -27,6 +27,12 @@ func execRoleGet(args ...string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
+func execRoleList(args ...string) (int, string, string) {
+	var stdout, stderr bytes.Buffer
+	code := Run("pdk", append([]string{"role", "list"}, args...), &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
 func TestRoleGetTextWithExtraArgs(t *testing.T) {
 	dir := t.TempDir()
 	path := writeRoleTOML(t, dir, "coder", `name = "coder"
@@ -80,6 +86,29 @@ func TestEscapeForTerminal(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := escapeForTerminal(tt.in); got != tt.want {
 				t.Fatalf("escapeForTerminal(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEscapeMultilineForTerminal(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"preserves newlines and tabs", "a\nb\tc\nd", "a\nb\tc\nd"},
+		{"escapes carriage return", "a\rb", `a\rb`},
+		{"escapes escape", "a\x1b[31mb", `a\x1b[31mb`},
+		{"escapes c1 control", "a\u009bb", `a\u009bb`},
+		{"escapes bidi override", "a\u202eb", `a\u202eb`},
+		{"escapes invalid utf8", "a\xffb", `a\xffb`},
+		{"literal backslash sequences stay untouched", `a\nb\tc`, `a\nb\tc`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := escapeMultilineForTerminal(tt.in); got != tt.want {
+				t.Fatalf("escapeMultilineForTerminal(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 		})
 	}
@@ -234,5 +263,167 @@ default_kind = "claude"
 	}
 	if !strings.Contains(stderr, "not found") {
 		t.Fatalf("nonexistent role: stderr missing %q:\n%s", "not found", stderr)
+	}
+}
+
+func TestRoleGetTextEscapesMetadataFields(t *testing.T) {
+	dir := t.TempDir()
+	path := writeRoleTOML(t, dir, "evil", `name = "ev\u001bil"
+description = "d\u009besc\u202e"
+default_kind = "cl\u0007ude"
+model = "m\rod"
+effort = "e\u0085f"
+instructions = "Do it."
+`)
+
+	code, stdout, _ := execRoleGet("ev\x1bil", "--roles-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	want := "name: ev\\x1bil\n" +
+		"scope: custom\n" +
+		"default_kind: cl\\aude\n" +
+		"model: m\\rod\n" +
+		"effort: e\\u0085f\n" +
+		"extra_args: -\n" +
+		"description: d\\u009besc\\u202e\n" +
+		"path: " + path + "\n" +
+		"\n" +
+		"Do it.\n"
+	if stdout != want {
+		t.Fatalf("unexpected output:\n got: %q\nwant: %q", stdout, want)
+	}
+	for _, raw := range []string{"\x1b", "\r", "\u009b", "\u202e"} {
+		if strings.Contains(stdout, raw) {
+			t.Fatalf("stdout contains raw control character %q:\n%q", raw, stdout)
+		}
+	}
+
+	code, stdout, _ = execRoleGet("ev\x1bil", "--json", "--roles-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	var spec paddock.RoleSpec
+	if err := json.Unmarshal([]byte(stdout), &spec); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout)
+	}
+	if spec.Name != "ev\x1bil" || spec.Description != "d\u009besc\u202e" ||
+		spec.DefaultKind != "cl\u0007ude" || spec.Model != "m\rod" || spec.Effort != "e\u0085f" {
+		t.Fatalf("JSON must preserve raw metadata, got %+v", spec)
+	}
+}
+
+func TestRoleGetTextEscapesHostileInstructions(t *testing.T) {
+	dir := t.TempDir()
+	rawInstructions := "Line one.\nTab\tkept.\nESC\x1b here.\nCR\r here.\nC1\u009b and bidi\u202e."
+	toml := "name = \"evil\"\ninstructions = \"\"\"\n" + rawInstructions + "\n\"\"\"\n"
+	writeRoleTOML(t, dir, "evil", toml)
+
+	code, stdout, _ := execRoleGet("evil", "--roles-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	wantBody := "Line one.\nTab\tkept.\nESC\\x1b here.\nCR\\r here.\nC1\\u009b and bidi\\u202e."
+	if !strings.HasSuffix(stdout, "\n"+wantBody+"\n") {
+		t.Fatalf("instructions body not escaped as expected:\n got: %q\nwant suffix: %q", stdout, wantBody)
+	}
+	for _, raw := range []string{"\x1b", "\r", "\u009b", "\u202e"} {
+		if strings.Contains(stdout, raw) {
+			t.Fatalf("stdout contains raw control character %q:\n%q", raw, stdout)
+		}
+	}
+
+	// --instructions-only keeps raw piping semantics unchanged.
+	code, stdout, _ = execRoleGet("evil", "--instructions-only", "--roles-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if stdout != rawInstructions+"\n" {
+		t.Fatalf("instructions-only output changed:\n got: %q\nwant: %q", stdout, rawInstructions+"\n")
+	}
+
+	code, stdout, _ = execRoleGet("evil", "--json", "--roles-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	var spec paddock.RoleSpec
+	if err := json.Unmarshal([]byte(stdout), &spec); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout)
+	}
+	if spec.Instructions != rawInstructions {
+		t.Fatalf("JSON must preserve raw instructions, got %q", spec.Instructions)
+	}
+}
+
+func TestWriteRoleSpecTextEscapesScopeAndPath(t *testing.T) {
+	spec := paddock.RoleSpec{
+		Name:         "coder",
+		Scope:        "cust\x1bom",
+		DefaultKind:  "claude",
+		Path:         "/tmp/pa\th\x1b",
+		Instructions: "Do it.",
+	}
+	var buf bytes.Buffer
+	if err := writeRoleSpec(&buf, spec, roleGetOptions{}); err != nil {
+		t.Fatalf("writeRoleSpec failed: %v", err)
+	}
+	want := "name: coder\n" +
+		"scope: cust\\x1bom\n" +
+		"default_kind: claude\n" +
+		"model: -\n" +
+		"effort: -\n" +
+		"extra_args: -\n" +
+		"description: -\n" +
+		"path: /tmp/pa\\th\\x1b\n" +
+		"\n" +
+		"Do it.\n"
+	if buf.String() != want {
+		t.Fatalf("unexpected output:\n got: %q\nwant: %q", buf.String(), want)
+	}
+}
+
+func TestRoleListTextEscapesMetadataFields(t *testing.T) {
+	dir := t.TempDir()
+	writeRoleTOML(t, dir, "evil", `name = "ev\u001bil"
+description = "d\u009besc\u202e"
+default_kind = "cl\u0007ude"
+instructions = "Do it."
+`)
+
+	code, stdout, _ := execRoleList("--roles-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	for _, want := range []string{"ev\\x1bil", "d\\u009besc\\u202e", "cl\\aude"} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("output missing escaped %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, "\x1b") {
+		t.Fatalf("stdout contains raw ESC:\n%q", stdout)
+	}
+}
+
+func TestWriteRoleSpecsTextEscapesScopeAndPath(t *testing.T) {
+	specs := []paddock.RoleSpec{{
+		Name:        "ev\x1bil",
+		Scope:       "cus\rom",
+		DefaultKind: "claude",
+		Description: "d\u202e",
+		Path:        "/tmp/pa\th\x1b",
+	}}
+	var buf bytes.Buffer
+	if err := writeRoleSpecs(&buf, specs, false); err != nil {
+		t.Fatalf("writeRoleSpecs failed: %v", err)
+	}
+	for _, want := range []string{"ev\\x1bil", "cus\\rom", "d\\u202e", "/tmp/pa\\th\\x1b"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Fatalf("output missing escaped %q:\n%q", want, buf.String())
+		}
+	}
+	for _, raw := range []string{"\x1b", "\r", "\u202e"} {
+		if strings.Contains(buf.String(), raw) {
+			t.Fatalf("output contains raw control character %q:\n%q", raw, buf.String())
+		}
 	}
 }

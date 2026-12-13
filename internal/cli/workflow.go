@@ -207,9 +207,22 @@ func writeWorkflowSpec(w io.Writer, spec paddock.WorkflowSpec, asJSON bool) erro
 		}
 		slots = strings.Join(pairs, ", ")
 	}
-	_, err := fmt.Fprintf(w, "name: %s\nscope: %s\ndefault_mode: %s\nversion: %s\ndescription: %s\npath: %s\nslots: %s\n\n%s\n",
+	gates := "-"
+	if len(spec.Gates) > 0 {
+		names := make([]string, 0, len(spec.Gates))
+		for name := range spec.Gates {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		parts := make([]string, 0, len(names))
+		for _, name := range names {
+			parts = append(parts, name+"=["+strings.Join(spec.Gates[name], ", ")+"]")
+		}
+		gates = strings.Join(parts, ", ")
+	}
+	_, err := fmt.Fprintf(w, "name: %s\nscope: %s\ndefault_mode: %s\nversion: %s\ndescription: %s\npath: %s\nslots: %s\ngates: %s\n\n%s\n",
 		spec.Name, dashIfEmpty(spec.Scope), dashIfEmpty(spec.DefaultMode), dashIfEmpty(spec.Version),
-		dashIfEmpty(spec.Description), spec.Path, slots, strings.Trim(spec.Body, "\n"))
+		dashIfEmpty(spec.Description), spec.Path, slots, gates, strings.Trim(spec.Body, "\n"))
 	return err
 }
 
