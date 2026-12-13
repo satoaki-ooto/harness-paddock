@@ -105,7 +105,11 @@ func writeWorkflowSpecs(w io.Writer, specs []paddock.WorkflowSpec, asJSON bool) 
 	fmt.Fprintln(tw, "NAME\tSCOPE\tDEFAULT_MODE\tDESCRIPTION\tPATH")
 	for _, s := range specs {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
-			dashIfEmpty(s.Name), dashIfEmpty(s.Scope), dashIfEmpty(s.DefaultMode), dashIfEmpty(s.Description), s.Path)
+			escapeForTerminal(dashIfEmpty(s.Name)),
+			escapeForTerminal(dashIfEmpty(s.Scope)),
+			escapeForTerminal(dashIfEmpty(s.DefaultMode)),
+			escapeForTerminal(dashIfEmpty(s.Description)),
+			escapeForTerminal(s.Path))
 	}
 	return tw.Flush()
 }
@@ -221,8 +225,15 @@ func writeWorkflowSpec(w io.Writer, spec paddock.WorkflowSpec, asJSON bool) erro
 		gates = strings.Join(parts, ", ")
 	}
 	_, err := fmt.Fprintf(w, "name: %s\nscope: %s\ndefault_mode: %s\nversion: %s\ndescription: %s\npath: %s\nslots: %s\ngates: %s\n\n%s\n",
-		spec.Name, dashIfEmpty(spec.Scope), dashIfEmpty(spec.DefaultMode), dashIfEmpty(spec.Version),
-		dashIfEmpty(spec.Description), spec.Path, slots, gates, strings.Trim(spec.Body, "\n"))
+		escapeForTerminal(spec.Name),
+		escapeForTerminal(dashIfEmpty(spec.Scope)),
+		escapeForTerminal(dashIfEmpty(spec.DefaultMode)),
+		escapeForTerminal(dashIfEmpty(spec.Version)),
+		escapeForTerminal(dashIfEmpty(spec.Description)),
+		escapeForTerminal(spec.Path),
+		escapeForTerminal(slots),
+		escapeForTerminal(gates),
+		escapeMultilineForTerminal(strings.Trim(spec.Body, "\n")))
 	return err
 }
 
@@ -240,7 +251,12 @@ func writeWorkflowSlotView(w io.Writer, spec paddock.WorkflowSpec, slot, role, c
 		return enc.Encode(workflowSlotResult{WorkflowSpec: spec, Slot: slot, Role: role})
 	}
 	_, err := fmt.Fprintf(w, "name: %s\nscope: %s\nslot: %s\nrole: %s\npath: %s\n\n%s\n",
-		spec.Name, dashIfEmpty(spec.Scope), slot, role, spec.Path, strings.Trim(content, "\n"))
+		escapeForTerminal(spec.Name),
+		escapeForTerminal(dashIfEmpty(spec.Scope)),
+		escapeForTerminal(slot),
+		escapeForTerminal(role),
+		escapeForTerminal(spec.Path),
+		escapeMultilineForTerminal(strings.Trim(content, "\n")))
 	return err
 }
 
@@ -252,20 +268,20 @@ func runWorkflowValidate(prog string, args []string, stdout, stderr io.Writer) i
 	sources := resolveWorkflowSources(opts.workflowsDir)
 	specs, err := paddock.LoadWorkflowSpecsFromSources(sources)
 	if err != nil {
-		fmt.Fprintf(stderr, "%s workflow validate: %v\n", prog, err)
+		fmt.Fprintf(stderr, "%s workflow validate: %s\n", prog, escapeForTerminal(err.Error()))
 		return 1
 	}
 	if opts.name != "" {
 		spec, err := paddock.GetWorkflowSpecFromSources(sources, opts.name)
 		if err != nil {
-			fmt.Fprintf(stderr, "%s workflow validate: %v\n", prog, err)
+			fmt.Fprintf(stderr, "%s workflow validate: %s\n", prog, escapeForTerminal(err.Error()))
 			return 1
 		}
 		specs = []paddock.WorkflowSpec{spec}
 	}
 	roles, err := paddock.LoadRoleSpecsFromSources(resolveRoleSources(opts.rolesDir))
 	if err != nil {
-		fmt.Fprintf(stderr, "%s workflow validate: %v\n", prog, err)
+		fmt.Fprintf(stderr, "%s workflow validate: %s\n", prog, escapeForTerminal(err.Error()))
 		return 1
 	}
 	issues := paddock.ValidateWorkflows(specs, roles)
@@ -280,7 +296,7 @@ func runWorkflowValidate(prog string, args []string, stdout, stderr io.Writer) i
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(result); err != nil {
-			fmt.Fprintf(stderr, "%s workflow validate: %v\n", prog, err)
+			fmt.Fprintf(stderr, "%s workflow validate: %s\n", prog, escapeForTerminal(err.Error()))
 			return 1
 		}
 	} else {
@@ -317,11 +333,16 @@ func writeWorkflowValidationText(w io.Writer, specs []paddock.WorkflowSpec, issu
 	for _, spec := range specs {
 		wis := byPath[spec.Path]
 		if len(wis) == 0 {
-			fmt.Fprintf(w, "ok: %s (%s)\n", paddock.WorkflowDisplayName(spec), spec.Path)
+			fmt.Fprintf(w, "ok: %s (%s)\n",
+				escapeForTerminal(paddock.WorkflowDisplayName(spec)),
+				escapeForTerminal(spec.Path))
 			continue
 		}
 		for _, is := range wis {
-			fmt.Fprintf(w, "%s (%s): %s\n", is.Workflow, is.Path, is.Message)
+			fmt.Fprintf(w, "%s (%s): %s\n",
+				escapeForTerminal(is.Workflow),
+				escapeForTerminal(is.Path),
+				escapeForTerminal(is.Message))
 		}
 	}
 }

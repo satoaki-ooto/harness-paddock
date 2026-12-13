@@ -783,3 +783,352 @@ func TestWorkflowCLIValidateStarterWorkflow(t *testing.T) {
 		t.Fatalf("validate output missing ok line:\n%s", stdout)
 	}
 }
+
+func TestWorkflowCLIListTextEscapesMetadataFields(t *testing.T) {
+	dir := t.TempDir()
+	writeWorkflowMD(t, dir, "evil.md", "+++\n"+
+		"name = \"ev\\u001bil\"\n"+
+		"description = \"d\\u009besc\\u202e\"\n"+
+		"default_mode = \"fl\\aeet\"\n"+
+		"+++\n"+
+		"body\n")
+
+	code, stdout, _ := execWorkflow("list", "--workflows-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	for _, want := range []string{"ev\\x1bil", "d\\u009besc\\u202e", "fl\\aeet"} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("output missing escaped %q:\n%s", want, stdout)
+		}
+	}
+	for _, raw := range []string{"\x1b", "\u009b", "\u202e", "\a"} {
+		if strings.Contains(stdout, raw) {
+			t.Fatalf("stdout contains raw control character %q:\n%q", raw, stdout)
+		}
+	}
+
+	// --json must preserve the raw hostile values.
+	code, stdout, _ = execWorkflow("list", "--json", "--workflows-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	var specs []paddock.WorkflowSpec
+	if err := json.Unmarshal([]byte(stdout), &specs); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout)
+	}
+	if len(specs) != 1 {
+		t.Fatalf("got %d workflows, want 1", len(specs))
+	}
+	if specs[0].Name != "ev\x1bil" || specs[0].Description != "d\u009besc\u202e" || specs[0].DefaultMode != "fl\aeet" {
+		t.Fatalf("JSON must preserve raw metadata, got %+v", specs[0])
+	}
+}
+
+func TestWriteWorkflowSpecsTextEscapesScopeAndPath(t *testing.T) {
+	specs := []paddock.WorkflowSpec{{
+		Name:        "ev\x1bil",
+		Scope:       "cus\rom",
+		DefaultMode: "fleet",
+		Description: "d\u202e",
+		Path:        "/tmp/pa\th\x1b",
+	}}
+	var buf bytes.Buffer
+	if err := writeWorkflowSpecs(&buf, specs, false); err != nil {
+		t.Fatalf("writeWorkflowSpecs failed: %v", err)
+	}
+	for _, want := range []string{"ev\\x1bil", "cus\\rom", "d\\u202e", "/tmp/pa\\th\\x1b"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Fatalf("output missing escaped %q:\n%q", want, buf.String())
+		}
+	}
+	for _, raw := range []string{"\x1b", "\r", "\t", "\u202e"} {
+		if strings.Contains(buf.String(), raw) {
+			t.Fatalf("output contains raw control character %q:\n%q", raw, buf.String())
+		}
+	}
+}
+
+func TestWorkflowCLIGetTextEscapesMetadataAndBody(t *testing.T) {
+	dir := t.TempDir()
+	rawBody := "# Evil\n\nTab\tkept.\nESC\x1b here.\nCR\r here.\nC1\u009b and bidi\u202e.\n\n## for: coder\nCoder guidance.\n"
+	doc := "+++\n" +
+		"name = \"ev\\u001bil\"\n" +
+		"description = \"d\\u009besc\\u202e\"\n" +
+		"default_mode = \"fl\\aeet\"\n" +
+		"version = \"v\\u001b1\"\n" +
+		"slot_coder = \"co\\u0007der\"\n" +
+		"+++\n" + rawBody
+	writeWorkflowMD(t, dir, "evil.md", doc)
+
+	// Full get: every header value and the multi-line body are escaped;
+	// newlines and tabs in the body are preserved.
+	code, stdout, _ := execWorkflow("get", "ev\x1bil", "--workflows-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	for _, want := range []string{
+		"name: ev\\x1bil\n",
+		"scope: custom\n",
+		"default_mode: fl\\aeet\n",
+		"version: v\\x1b1\n",
+		"description: d\\u009besc\\u202e\n",
+		"slots: coder=co\\ader\n",
+		"# Evil",
+		"Tab\tkept.",
+		"ESC\\x1b here.",
+		"CR\\r here.",
+		"C1\\u009b and bidi\\u202e.",
+		"## for: coder",
+		"Coder guidance.",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("output missing %q:\n%s", want, stdout)
+		}
+	}
+	for _, raw := range []string{"\x1b", "\r", "\u009b", "\u202e", "\a"} {
+		if strings.Contains(stdout, raw) {
+			t.Fatalf("stdout contains raw control character %q:\n%q", raw, stdout)
+		}
+	}
+
+	// Full get --json preserves every raw value.
+	code, stdout, _ = execWorkflow("get", "ev\x1bil", "--json", "--workflows-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	var spec paddock.WorkflowSpec
+	if err := json.Unmarshal([]byte(stdout), &spec); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout)
+	}
+	if spec.Name != "ev\x1bil" || spec.Description != "d\u009besc\u202e" ||
+		spec.DefaultMode != "fl\aeet" || spec.Version != "v\x1b1" || spec.Slots["coder"] != "co\ader" {
+		t.Fatalf("JSON must preserve raw metadata, got %+v", spec)
+	}
+	for _, want := range []string{"ESC\x1b here.", "CR\r here.", "C1\u009b and bidi\u202e.", "Tab\tkept."} {
+		if !strings.Contains(spec.Body, want) {
+			t.Fatalf("JSON body missing raw %q:\n%q", want, spec.Body)
+		}
+	}
+
+	// Slot view text escapes the header and scoped body.
+	code, stdout, _ = execWorkflow("get", "ev\x1bil", "--slot", "coder", "--workflows-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	for _, want := range []string{
+		"name: ev\\x1bil\n",
+		"scope: custom\n",
+		"slot: coder\n",
+		"role: co\\ader\n",
+		"ESC\\x1b here.",
+		"CR\\r here.",
+		"C1\\u009b and bidi\\u202e.",
+		"Coder guidance.",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("slot output missing %q:\n%s", want, stdout)
+		}
+	}
+	for _, raw := range []string{"\x1b", "\r", "\u009b", "\u202e", "\a"} {
+		if strings.Contains(stdout, raw) {
+			t.Fatalf("slot output contains raw control character %q:\n%q", raw, stdout)
+		}
+	}
+
+	// Slot view --json preserves the raw role and body.
+	code, stdout, _ = execWorkflow("get", "ev\x1bil", "--slot", "coder", "--json", "--workflows-dir", dir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	var res struct {
+		Role string `json:"role"`
+		Body string `json:"body"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout)
+	}
+	if res.Role != "co\ader" {
+		t.Fatalf("slot JSON must preserve raw role, got %q", res.Role)
+	}
+	if !strings.Contains(res.Body, "ESC\x1b here.") || !strings.Contains(res.Body, "C1\u009b and bidi\u202e.") {
+		t.Fatalf("slot JSON must preserve raw body:\n%q", res.Body)
+	}
+}
+
+func TestWriteWorkflowSpecTextEscapesHeaderAndBody(t *testing.T) {
+	spec := paddock.WorkflowSpec{
+		Name:        "ev\x1bil",
+		Scope:       "cus\rom",
+		DefaultMode: "fleet",
+		Version:     "v\x1b1",
+		Description: "d\u202e",
+		Slots:       map[string]string{"co\x1bd": "ro\ale"},
+		Gates:       map[string][]string{"pu\x1bsh": {"ro\ale:pass"}},
+		Body:        "line1\nTab\tkept.\nESC\x1b here.\nCR\r here.\n",
+		Path:        "/tmp/pa\th\x1b",
+	}
+	var buf bytes.Buffer
+	if err := writeWorkflowSpec(&buf, spec, false); err != nil {
+		t.Fatalf("writeWorkflowSpec failed: %v", err)
+	}
+	want := "name: ev\\x1bil\n" +
+		"scope: cus\\rom\n" +
+		"default_mode: fleet\n" +
+		"version: v\\x1b1\n" +
+		"description: d\\u202e\n" +
+		"path: /tmp/pa\\th\\x1b\n" +
+		"slots: co\\x1bd=ro\\ale\n" +
+		"gates: pu\\x1bsh=[ro\\ale:pass]\n" +
+		"\n" +
+		"line1\nTab\tkept.\nESC\\x1b here.\nCR\\r here.\n"
+	if buf.String() != want {
+		t.Fatalf("unexpected output:\n got: %q\nwant: %q", buf.String(), want)
+	}
+	for _, raw := range []string{"\x1b", "\r", "\a", "\u202e"} {
+		if strings.Contains(buf.String(), raw) {
+			t.Fatalf("output contains raw control character %q:\n%q", raw, buf.String())
+		}
+	}
+}
+
+func TestWriteWorkflowSlotViewTextEscapesHeaderAndBody(t *testing.T) {
+	spec := paddock.WorkflowSpec{
+		Name:  "ev\x1bil",
+		Scope: "cus\rom",
+		Path:  "/tmp/pa\th\x1b",
+	}
+	var buf bytes.Buffer
+	if err := writeWorkflowSlotView(&buf, spec, "co\x1bd", "ro\ale", "shared\nESC\x1b here.\nCR\r here.\n", false); err != nil {
+		t.Fatalf("writeWorkflowSlotView failed: %v", err)
+	}
+	want := "name: ev\\x1bil\n" +
+		"scope: cus\\rom\n" +
+		"slot: co\\x1bd\n" +
+		"role: ro\\ale\n" +
+		"path: /tmp/pa\\th\\x1b\n" +
+		"\n" +
+		"shared\nESC\\x1b here.\nCR\\r here.\n"
+	if buf.String() != want {
+		t.Fatalf("unexpected output:\n got: %q\nwant: %q", buf.String(), want)
+	}
+	for _, raw := range []string{"\x1b", "\r", "\t"} {
+		if strings.Contains(buf.String(), raw) {
+			t.Fatalf("output contains raw control character %q:\n%q", raw, buf.String())
+		}
+	}
+}
+
+func TestWorkflowCLIValidateTextEscapesMetadata(t *testing.T) {
+	roleDir := writeCLIRoleDir(t)
+
+	// Failing lines escape the workflow name, path, and message.
+	wfDir := t.TempDir()
+	writeWorkflowMD(t, wfDir, "evil.md", "+++\n"+
+		"name = \"ev\\u001bil\"\n"+
+		"description = \"d\"\n"+
+		"default_mode = \"fl\\aeet\"\n"+
+		"+++\n"+
+		"body\n")
+	code, stdout, _ := execWorkflow("validate", "--workflows-dir", wfDir, "--roles-dir", roleDir)
+	if code != 1 {
+		t.Fatalf("invalid workflow: exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stdout, "ev\\x1bil") {
+		t.Fatalf("validate output missing escaped workflow name:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "\x1b") || strings.Contains(stdout, "\a") {
+		t.Fatalf("validate stdout contains raw control character:\n%q", stdout)
+	}
+
+	// Validation JSON preserves the raw workflow name.
+	code, stdout, _ = execWorkflow("validate", "--json", "--workflows-dir", wfDir, "--roles-dir", roleDir)
+	if code != 1 {
+		t.Fatalf("invalid workflow: exit code = %d, want 1", code)
+	}
+	var res struct {
+		Valid  bool                    `json:"valid"`
+		Issues []paddock.WorkflowIssue `json:"issues"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout)
+	}
+	if res.Valid || len(res.Issues) == 0 {
+		t.Fatalf("expected issues, got: %+v", res)
+	}
+	if res.Issues[0].Workflow != "ev\x1bil" {
+		t.Fatalf("validation JSON must preserve raw workflow name, got %q", res.Issues[0].Workflow)
+	}
+
+	// A valid workflow whose path contains a control character still gets an
+	// escaped ok line; JSON preserves the raw path.
+	wfDir2 := filepath.Join(t.TempDir(), "pa\x1bth")
+	if err := os.MkdirAll(wfDir2, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeWorkflowMD(t, wfDir2, "ok.md", "+++\nname = \"ok\"\ndescription = \"d\"\n+++\nbody\n")
+	code, stdout, _ = execWorkflow("validate", "--workflows-dir", wfDir2, "--roles-dir", roleDir)
+	if code != 0 {
+		t.Fatalf("valid workflow: exit code = %d, want 0", code)
+	}
+	if !strings.Contains(stdout, "ok: ok (") || !strings.Contains(stdout, "pa\\x1bth") {
+		t.Fatalf("validate output missing escaped ok line:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "\x1b") {
+		t.Fatalf("validate stdout contains raw ESC:\n%q", stdout)
+	}
+	code, stdout, _ = execWorkflow("validate", "--json", "--workflows-dir", wfDir2, "--roles-dir", roleDir)
+	if code != 0 {
+		t.Fatalf("valid workflow: exit code = %d, want 0", code)
+	}
+	var validRes struct {
+		Valid  bool                    `json:"valid"`
+		Issues []paddock.WorkflowIssue `json:"issues"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &validRes); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout)
+	}
+	if !validRes.Valid || len(validRes.Issues) != 0 {
+		t.Fatalf("expected valid result, got: %+v", validRes)
+	}
+}
+
+func TestWorkflowCLIValidateStderrEscapesHostilePath(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing\x1b")
+	code, _, stderr := execWorkflow("validate", "--workflows-dir", missing)
+	if code != 1 {
+		t.Fatalf("missing dir: exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "missing\\x1b") || !strings.Contains(stderr, "does not exist") {
+		t.Fatalf("stderr missing escaped hostile path:\n%s", stderr)
+	}
+	if strings.Contains(stderr, "\x1b") {
+		t.Fatalf("stderr contains raw ESC:\n%q", stderr)
+	}
+}
+
+func TestWriteWorkflowValidationTextEscapesValues(t *testing.T) {
+	specs := []paddock.WorkflowSpec{
+		{Name: "good", Path: "/tmp/pa\th\x1b/good.md"},
+		{Name: "ev\x1bil", Path: "/tmp/ev\x1bil.md"},
+	}
+	issues := []paddock.WorkflowIssue{
+		{Workflow: "ev\x1bil", Path: "/tmp/ev\x1bil.md", Message: "bad \x1b thing"},
+	}
+	var buf bytes.Buffer
+	writeWorkflowValidationText(&buf, specs, issues)
+	out := buf.String()
+	for _, want := range []string{
+		"ok: good (/tmp/pa\\th\\x1b/good.md)\n",
+		"ev\\x1bil (/tmp/ev\\x1bil.md): bad \\x1b thing\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output missing escaped %q:\n%q", want, out)
+		}
+	}
+	for _, raw := range []string{"\x1b", "\t"} {
+		if strings.Contains(out, raw) {
+			t.Fatalf("output contains raw control character %q:\n%q", raw, out)
+		}
+	}
+}
