@@ -210,6 +210,24 @@ func TestVerdictSubcommandDispatch(t *testing.T) {
 	}
 }
 
+func TestMemorySubcommandDispatch(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run("pdk", []string{"memory"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("pdk memory exit code = %d, want 0\nstderr:\n%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "memory add") || !strings.Contains(stdout.String(), "memory list") {
+		t.Fatalf("pdk memory usage missing subcommands:\n%s", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = Run("pdk", []string{"memory", "bogus"}, &stdout, &stderr)
+	if code != 2 {
+		t.Fatalf("pdk memory bogus exit code = %d, want 2\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestListWorkflowFilterCLINoMatch(t *testing.T) {
 	installFakeHerdr(t, listRunSnapshotJSON)
 	stateFile := writeListWorkflowState(t)

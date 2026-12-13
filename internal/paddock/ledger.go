@@ -28,7 +28,7 @@ var ledgerRepoKeyRe = regexp.MustCompile(`^[a-z0-9_-][a-z0-9._-]{0,63}-[0-9a-f]{
 type Event struct {
 	SchemaVersion int    `json:"schema_version"`
 	EventID       string `json:"event_id"`
-	Kind          string `json:"kind"` // "verdict" (Stage 1); Stage 2 adds "memory"
+	Kind          string `json:"kind"` // "verdict" | "memory"
 	Timestamp     string `json:"ts"`   // RFC3339Nano UTC
 	RunID         string `json:"run_id"`
 	WorkItemID    string `json:"wi_id,omitempty"`
@@ -45,6 +45,11 @@ type Event struct {
 	CommitSHA  string `json:"commit_sha,omitempty"` // 40-hex (SHA-1) or 64-hex (SHA-256) lowercase
 	Target     string `json:"target,omitempty"`     // "wi" | "spec" | "final"
 	Summary    string `json:"summary,omitempty"`
+
+	// Derived memory fields (Kind == "memory")
+	MemoryType string   `json:"memory_type,omitempty"` // "decision" | "nit" | "handoff"
+	Body       string   `json:"body,omitempty"`
+	Refs       []string `json:"refs,omitempty"`
 }
 
 // DefaultLedgerRoot returns the ledger root directory:
@@ -182,6 +187,75 @@ func LoadRunEvents(ledgerRoot, repoKey, runID string) ([]Event, error) {
 		return timed[i].event.EventID < timed[j].event.EventID
 	})
 	events := make([]Event, len(timed))
+	for i, te := range timed {
+		events[i] = te.event
+	}
+	return events, nil
+}
+
+// LoadAllRunEvents reads every event across all runs of the repo in
+// deterministic order ((parsed UTC ts ascending, lexical event_id ascending)).
+// It is strictly read-only: a missing runs directory yields an empty slice,
+// while dotfiles, non-directories, and run directories whose name fails
+// ValidateIdentifier are skipped. Any corrupt .json or I/O error inside a
+// valid run directory fails the whole read.
+func LoadAllRunEvents(ledgerRoot, repoKey string) ([]Event, error) {
+	if ledgerRoot == "" {
+		return nil, errors.New("ledger root is empty")
+	}
+	if !ledgerRepoKeyRe.MatchString(repoKey) {
+		return nil, fmt.Errorf("invalid repo key %q", repoKey)
+	}
+	runsDir := filepath.Join(ledgerRoot, repoKey, "runs")
+	entries, err := os.ReadDir(runsDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return []Event{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read runs dir %s: %w", runsDir, err)
+	}
+
+	merged := []Event{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || strings.HasPrefix(name, ".") {
+			continue
+		}
+		if err := ValidateIdentifier(name); err != nil {
+			continue
+		}
+		events, err := LoadRunEvents(ledgerRoot, repoKey, name)
+		if err != nil {
+			return nil, err
+		}
+		merged = append(merged, events...)
+	}
+	return ledgerSortEvents(merged)
+}
+
+// ledgerSortEvents orders events by (parsed UTC ts ascending, lexical
+// event_id ascending), the same ordering LoadRunEvents applies within one
+// run. Timestamps were already validated by LoadRunEvents; a parse failure
+// here is still surfaced rather than silently misordering.
+func ledgerSortEvents(events []Event) ([]Event, error) {
+	type timedEvent struct {
+		event Event
+		ts    time.Time
+	}
+	timed := make([]timedEvent, 0, len(events))
+	for _, ev := range events {
+		ts, err := time.Parse(time.RFC3339Nano, ev.Timestamp)
+		if err != nil {
+			return nil, fmt.Errorf("event %s: invalid ts %q: %w", ev.EventID, ev.Timestamp, err)
+		}
+		timed = append(timed, timedEvent{event: ev, ts: ts.UTC()})
+	}
+	sort.Slice(timed, func(i, j int) bool {
+		if !timed[i].ts.Equal(timed[j].ts) {
+			return timed[i].ts.Before(timed[j].ts)
+		}
+		return timed[i].event.EventID < timed[j].event.EventID
+	})
 	for i, te := range timed {
 		events[i] = te.event
 	}

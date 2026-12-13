@@ -1,20 +1,61 @@
 package paddock
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
+
+// cmdRunner is the exec seam shared by ResolveRepoKey and
+// ResolveRepoKeyOrCWD; it matches the signature of runCmd in spawn.go.
+type cmdRunner func(ctx context.Context, name string, args ...string) ([]byte, error)
 
 // ResolveRepoKey resolves the canonical "<repo-key>" for the git repository
 // containing dir. It works identically for normal repositories, linked
 // `git worktree` checkouts, and bare repositories because it keys on the
 // symlink-resolved absolute git common dir.
 func ResolveRepoKey(ctx context.Context, dir string) (string, error) {
-	out, err := runCmd(ctx, "git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	return resolveRepoKeyWith(ctx, dir, runCmd)
+}
+
+// ResolveRepoKeyOrCWD resolves the canonical "<repo-key>" like
+// ResolveRepoKey, but falls back to a key derived from the symlink-resolved
+// absolute working directory when dir is simply not inside a git repository.
+// The fallback applies only to git's "not a git repository" failure with a
+// live context; every other error (corrupt .git, dubious ownership, missing
+// git binary, cancelled ctx, symlink resolution failure) is returned as-is.
+func ResolveRepoKeyOrCWD(ctx context.Context, dir string) (string, error) {
+	if dir == "" {
+		dir = "."
+	}
+	key, err := resolveRepoKeyWith(ctx, dir, repoKeyGitCmd)
+	if err == nil {
+		return key, nil
+	}
+	if ctx.Err() != nil || !strings.Contains(strings.ToLower(err.Error()), "not a git repository") {
+		return "", err
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("resolve absolute path for %s: %w", dir, err)
+	}
+	canonical, err := filepath.EvalSymlinks(absDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve symlinks for %s: %w", absDir, err)
+	}
+	return FormatRepoKey(filepath.Base(canonical), canonical), nil
+}
+
+// resolveRepoKeyWith runs `git rev-parse --git-common-dir` via runner and
+// formats the canonical "<repo-key>" for the result.
+func resolveRepoKeyWith(ctx context.Context, dir string, runner cmdRunner) (string, error) {
+	out, err := runner(ctx, "git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return "", fmt.Errorf("resolve git common dir for %s: %w", dir, err)
 	}
@@ -24,6 +65,22 @@ func ResolveRepoKey(ctx context.Context, dir string) (string, error) {
 		return "", fmt.Errorf("resolve symlinks for git common dir %s: %w", commonDir, err)
 	}
 	return FormatRepoKey(repoKeyRawName(canonical), canonical), nil
+}
+
+// repoKeyGitCmd is the git runner used by ResolveRepoKeyOrCWD. It forces the
+// C locale so git's "not a git repository" diagnostic is never localized,
+// which the cwd fallback detection depends on. Like runCmd, errors carry the
+// command's stderr so callers can inspect git's message.
+var repoKeyGitCmd cmdRunner = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANGUAGE=C")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.Bytes(), nil
 }
 
 // FormatRepoKey builds "<sanitized-name>-<sha256[:12]>" where the hash is

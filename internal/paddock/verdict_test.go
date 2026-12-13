@@ -102,7 +102,7 @@ func TestRecordVerdictAsserted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListVerdicts failed: %v", err)
 	}
-	if len(events) != 1 || events[0] != ev {
+	if len(events) != 1 || !ledgerSameEvent(events[0], ev) {
 		t.Fatalf("ListVerdicts = %+v, want single recorded event %+v", events, ev)
 	}
 }
