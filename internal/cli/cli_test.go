@@ -282,3 +282,59 @@ func TestListWorkflowFilterCLINoMatch(t *testing.T) {
 		t.Fatalf("got %d entries for unknown workflow, want 0:\n%s", len(entries), stdout)
 	}
 }
+
+func TestIssue33ListRejectsExplicitlyEmptyFilters(t *testing.T) {
+	// Validation must happen before snapshot access, so no fake herdr is
+	// installed and HERDR_ENV is explicitly disabled.
+	t.Setenv("HERDR_ENV", "")
+	tests := []struct {
+		name       string
+		args       []string
+		wantStderr string
+	}{
+		{"empty --run", []string{"--run", ""}, "pdk list: --run must not be empty\n"},
+		{"empty --workflow", []string{"--workflow", ""}, "pdk list: --workflow must not be empty\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, stdout, stderr := runListCapture(t, tt.args...)
+			if code != 2 {
+				t.Fatalf("runList exit code = %d, want 2\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+			}
+			if stdout != "" {
+				t.Fatalf("expected empty stdout on validation failure, got:\n%s", stdout)
+			}
+			if stderr != tt.wantStderr {
+				t.Fatalf("stderr = %q, want %q", stderr, tt.wantStderr)
+			}
+		})
+	}
+}
+
+func TestIssue33ListWithoutRunWorkflowFiltersReturnsAllPanes(t *testing.T) {
+	installFakeHerdr(t, listRunSnapshotJSON)
+	stateFile := writeListRunState(t)
+
+	code, stdout, stderr := runListCapture(t, "--json", "--state-file", stateFile)
+	if code != 0 {
+		t.Fatalf("runList exit code = %d, stderr:\n%s", code, stderr)
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal([]byte(stdout), &entries); err != nil {
+		t.Fatalf("stdout is not a JSON entry list: %v\n%s", err, stdout)
+	}
+	wantPanes := map[string]bool{"w1:p1": true, "w1:p2": true, "w1:p3": true}
+	if len(entries) != len(wantPanes) {
+		t.Fatalf("got %d entries without --run/--workflow, want %d:\n%s", len(entries), len(wantPanes), stdout)
+	}
+	for _, entry := range entries {
+		paneID, _ := entry["pane_id"].(string)
+		if !wantPanes[paneID] {
+			t.Fatalf("unexpected pane %q without --run/--workflow:\n%s", paneID, stdout)
+		}
+		delete(wantPanes, paneID)
+	}
+	if len(wantPanes) != 0 {
+		t.Fatalf("missing panes without --run/--workflow: %v", wantPanes)
+	}
+}
