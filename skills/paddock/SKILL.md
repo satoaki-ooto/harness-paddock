@@ -159,7 +159,7 @@ pdk close "<agent-name-or-pane-id>"
 
 ## 7. Record approval observations (Phase 2b)
 
-`pdk approval record|list` keeps a user-wide, append-only approval-observation stream at `<ledger-root>/approvals/events/` (`schema_version: 1`), isolated from run ledgers and join gates. Use it to capture what an approval prompt offered, what was recommended, and what the human chose — evidence for external retrospectives, never authorization.
+`pdk approval record|list` keeps a user-wide, append-only approval-observation stream of versioned events at `<ledger-root>/approvals/events/`, isolated from run ledgers and join gates. Use it to capture what an approval prompt offered, what was recommended, and what the human chose — evidence for external retrospectives, never authorization.
 
 - **Human control first**: the human answers approval prompts directly; never send approval keys on their behalf and never treat a past decision as authorization for a new request.
 - **Record once after the interaction**: `pdk approval record [--repo-context] [--ledger-dir DIR] [--json] < payload.json` — one JSON payload on stdin, every field validated against closed enumerations (`kind`, `harness`, `request_kind`, `operation`, `offered`, `recommendation`, `choice`, `choice_source`, `effective_scope`, optional `subject`). `offered` is required: `null` = missed/partially seen, `[]` = confirmed no options, nonempty array = full canonically ordered option list.

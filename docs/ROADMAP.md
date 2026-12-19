@@ -29,7 +29,7 @@ Informal backlog and future direction for `harness-paddock` (`pdk` / `pdkctl`). 
   - Stage 3: Issue #38 (Merged in PR #46)
   - Stage 4: Issue #39 (Merged in PR #50)
   - Stage 5: Issue #40
-- **Approval History (Phase 2b)**: User-wide, append-only structured approval observations (`pdk approval record|list`, `<ledger-root>/approvals/events/`, `schema_version: 1`, closed enums, strict non-echoing stdin payload parser, deterministic `(ts, event_id)` ordering, opt-in opaque `--repo-context` correlation) isolated from run ledgers; observer procedure in the team workflow, English workflow docs, and embedded `paddock` skill with human-control guardrails, unknown-preserving fields, sensitive-content exclusion, optional Memory `--ref <event_id>` linkage, failure surfacing without blind retries, and offline walkthrough/validation coverage.
+- **Approval History (Phase 2b)**: User-wide, append-only structured approval observations (`pdk approval record|list`, `<ledger-root>/approvals/events/` versioned events, closed enums, strict non-echoing stdin payload parser, deterministic `(ts, event_id)` ordering, opt-in opaque `--repo-context` correlation) isolated from run ledgers; observer procedure in the team workflow, English workflow docs, and embedded `paddock` skill with human-control guardrails, unknown-preserving fields, sensitive-content exclusion, optional Memory `--ref <event_id>` linkage, failure surfacing without blind retries, and offline walkthrough/validation coverage.
   - Design Doc: [docs/design/2026-12-19-approval-history.md](design/2026-12-19-approval-history.md)
   - Stage 1: Issue #62 (Merged in PR #65)
   - Stage 2: Issue #63

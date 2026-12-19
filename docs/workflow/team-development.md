@@ -273,7 +273,7 @@ Context: inside a scratch Git checkout with an active run (`run-walkthrough-1`, 
 
 ```bash
 pdk approval record --repo-context --json < approval-1.json
-# stdout: "recorded approval event_id=apv-..." — capture <event_id>
+# stdout: ApprovalEvent JSON — capture its event_id field (e.g., "apv-...")
 
 # Optional: link a non-sensitive run Memory note to the event
 pdk memory add --run run-walkthrough-1 --type decision \
