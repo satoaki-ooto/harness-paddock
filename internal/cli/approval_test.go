@@ -294,14 +294,10 @@ func TestApprovalCLIRecordListJSON(t *testing.T) {
 func TestApprovalCLIObserverContextNotLeaked(t *testing.T) {
 	repo := verdictInitRepo(t)
 	t.Chdir(repo)
-	t.Setenv("HERDR_ENV", "1")
+	herdrDir := installContextHerdr(t, contextSnapshotJSON)
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
-	t.Setenv("PADDOCK_RUN_ID", "r-observer")
-	stateFile := writeContextStateFile(t, `{
-	"by_pane_id": {
-		"w1:p1": {"role": "observer-role", "run_id": "r-observer", "terminal_id": "term-obs-1"}
-	}
-}`)
+	t.Setenv("PADDOCK_RUN_ID", "run-1")
+	stateFile := writeContextStateFile(t, contextStateJSON)
 	t.Setenv("PADDOCK_STATE_FILE", stateFile)
 	ledgerDir := t.TempDir()
 
@@ -310,6 +306,12 @@ func TestApprovalCLIObserverContextNotLeaked(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("record exit code = %d, stderr:\n%s", code, stderr)
 	}
+	// The observer pane is fully anchored (state terminal_id matches the
+	// snapshot), so any pane-context lookup would succeed and could leak.
+	// Approval record must never call Herdr at all.
+	if log := fakeHerdrLog(t, herdrDir); strings.Contains(log, "api snapshot") {
+		t.Fatalf("approval record invoked herdr api snapshot:\n%s", log)
+	}
 	ev := approvalCLITestDecodeEvent(t, stdout)
 	for _, absent := range []string{"subject", "repository", "pane_id"} {
 		if _, ok := ev[absent]; ok {
@@ -317,7 +319,7 @@ func TestApprovalCLIObserverContextNotLeaked(t *testing.T) {
 		}
 	}
 
-	leaks := []string{"r-observer", "observer-role", "w1:p1", "term-obs-1", "subject", "repository", "pane_id"}
+	leaks := []string{"run-1", "w1:p1", "term-live-1", "subject", "repository", "pane_id"}
 	for _, leak := range leaks {
 		if strings.Contains(stdout, leak) {
 			t.Fatalf("record --json output leaked %q:\n%s", leak, stdout)
@@ -400,7 +402,11 @@ func TestApprovalCLIRepoContext(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("other-root record exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if repoKey3, _ := approvalCLITestDecodeEvent(t, stdout)["repository"].(string); repoKey3 == repoKey1 {
+	repoKey3, _ := approvalCLITestDecodeEvent(t, stdout)["repository"].(string)
+	if repoKey3 == "" || !approvalCLITestRepoKeyRe.MatchString(repoKey3) {
+		t.Fatalf("other-root repository %q does not match %s", repoKey3, approvalCLITestRepoKeyRe)
+	}
+	if repoKey3 == repoKey1 {
 		t.Fatalf("different ledger root produced the same key %q", repoKey3)
 	}
 
@@ -430,10 +436,20 @@ func TestApprovalCLIRepoContext(t *testing.T) {
 	if len(events) != 3 {
 		t.Fatalf("got %d events, want 3:\n%s", len(events), stdout)
 	}
+	var withRepo, withoutRepo int
 	for _, ev := range events {
-		if ev["repository"] != nil && ev["repository"] != repoKey1 {
-			t.Fatalf("unexpected repository value %v", ev["repository"])
+		v, ok := ev["repository"]
+		if !ok {
+			withoutRepo++
+			continue
 		}
+		if v != repoKey1 {
+			t.Fatalf("unexpected repository value %v", v)
+		}
+		withRepo++
+	}
+	if withRepo != 2 || withoutRepo != 1 {
+		t.Fatalf("repository counts = %d opt-in / %d plain, want 2/1:\n%s", withRepo, withoutRepo, stdout)
 	}
 	for _, leak := range leaks {
 		if strings.Contains(stdout, leak) {
@@ -459,6 +475,35 @@ func TestApprovalCLIRepoContext(t *testing.T) {
 		t.Fatalf("stderr = %q, want fixed %q", stderr, wantErr)
 	}
 	approvalCLITestAssertNoApprovalsDir(t, freshLedger)
+}
+
+// TestApprovalCLIRepoContextInvalidPayload verifies payload validation runs
+// before any --repo-context side effect: from a Git cwd an invalid payload
+// exits 2, never echoes the rejected value, and creates no approvals
+// directory or correlation key.
+func TestApprovalCLIRepoContextInvalidPayload(t *testing.T) {
+	repo := verdictInitRepo(t)
+	t.Chdir(repo)
+	t.Setenv("HERDR_ENV", "")
+	ledgerDir := t.TempDir()
+	canary := "ghp_CANARY0123456789abcdefABCDEF"
+	payload := approvalCLITestPayload(t, func(m map[string]any) {
+		m["operation"] = canary
+	})
+
+	code, stdout, stderr := approvalCLITestRecord(t, ledgerDir, payload, "--repo-context")
+	if code != 2 {
+		t.Fatalf("exit code = %d, want 2\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	if stdout != "" {
+		t.Fatalf("expected empty stdout, got:\n%s", stdout)
+	}
+	for _, out := range []string{stdout, stderr} {
+		if strings.Contains(out, canary) {
+			t.Fatalf("output leaked canary %q:\n%s", canary, out)
+		}
+	}
+	approvalCLITestAssertNoApprovalsDir(t, ledgerDir)
 }
 
 // TestApprovalCLIOfferedStatesRoundTrip covers the three-state offered
@@ -669,6 +714,7 @@ func TestApprovalCLICanaryNoEcho(t *testing.T) {
 			return []string{"record", canary, "--ledger-dir", d}
 		}},
 		{"unknown subcommand", validPayload, func(d string) []string {
+			t.Setenv("PADDOCK_LEDGER_DIR", d)
 			return []string{canary}
 		}},
 		{"payload raw command field", approvalCLITestPayload(t, func(m map[string]any) {

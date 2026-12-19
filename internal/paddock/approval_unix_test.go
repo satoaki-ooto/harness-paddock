@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // TestApprovalUnixOwnerOnlyPermissions verifies Paddock-created approval
@@ -64,4 +65,76 @@ func TestApprovalUnixOwnerOnlyPermissions(t *testing.T) {
 	if perm := fi.Mode().Perm(); perm != 0o755 {
 		t.Fatalf("pre-existing dir mode = %o, want unchanged 755", perm)
 	}
+}
+
+// TestApprovalUnixLoadApprovalsRejectsNonRegular verifies the loader rejects
+// .json entries that are not regular files before opening them: a FIFO must
+// error promptly instead of blocking inside os.ReadFile, a symlink to a
+// directory must error instead of slipping past the subdirectory skip, and
+// an over-cap regular file must error on size before being read.
+func TestApprovalUnixLoadApprovalsRejectsNonRegular(t *testing.T) {
+	t.Run("fifo errors promptly", func(t *testing.T) {
+		root := t.TempDir()
+		dir := approvalTestEventsDir(t, root)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Mkfifo(filepath.Join(dir, "1-aaaaaaaaaaaaaaaa.json"), 0o600); err != nil {
+			t.Fatalf("mkfifo: %v", err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := LoadApprovals(root)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("LoadApprovals succeeded on a FIFO, want error")
+			}
+			if !strings.Contains(err.Error(), "not a regular file") {
+				t.Fatalf("error %q does not report a non-regular file", err.Error())
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("LoadApprovals hung on a FIFO .json entry")
+		}
+	})
+
+	t.Run("symlink to directory errors", func(t *testing.T) {
+		root := t.TempDir()
+		dir := approvalTestEventsDir(t, root)
+		target := filepath.Join(dir, "realdir")
+		if err := os.MkdirAll(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(dir, "1-bbbbbbbbbbbbbbbb.json")); err != nil {
+			t.Fatal(err)
+		}
+		_, err := LoadApprovals(root)
+		if err == nil {
+			t.Fatal("LoadApprovals succeeded on a symlinked directory, want error")
+		}
+		if !strings.Contains(err.Error(), "not a regular file") {
+			t.Fatalf("error %q does not report a non-regular file", err.Error())
+		}
+	})
+
+	t.Run("oversize file errors on size", func(t *testing.T) {
+		root := t.TempDir()
+		dir := approvalTestEventsDir(t, root)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		big := filepath.Join(dir, "1-cccccccccccccccc.json")
+		if err := os.WriteFile(big, make([]byte, approvalMaxPayloadBytes+1), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := LoadApprovals(root)
+		if err == nil {
+			t.Fatal("LoadApprovals succeeded on an oversized file, want error")
+		}
+		if !strings.Contains(err.Error(), "exceeds 65536 bytes") {
+			t.Fatalf("error %q does not report the size cap", err.Error())
+		}
+	})
 }

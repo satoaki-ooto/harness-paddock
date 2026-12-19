@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -95,11 +96,13 @@ func (e approvalEnum) contains(s string) bool {
 func (e approvalEnum) String() string { return strings.Join(e, ", ") }
 
 var (
-	approvalKindValues           = approvalEnum{"approval"}
-	approvalHarnessValues        = approvalEnum{"claude", "agy", "devin", "droid", "pi", "pig", "octet", "unknown"}
-	approvalRequestKindValues    = approvalEnum{"command", "file_read", "file_write", "network", "mcp_tool", "workspace_trust", "unknown"}
-	approvalOperationValues      = approvalEnum{"git", "gh", "go", "mise", "make", "npm", "npx", "pnpm", "yarn", "cargo", "python", "node", "docker", "kubectl", "curl", "wget", "ssh", "rm", "pdk", "herdr", "wt", "openspec", "unknown"}
-	approvalOptionChoiceValues   = approvalEnum{"once", "session", "persistent", "deny"}
+	approvalKindValues        = approvalEnum{"approval"}
+	approvalHarnessValues     = approvalEnum{"claude", "agy", "devin", "droid", "pi", "pig", "octet", "unknown"}
+	approvalRequestKindValues = approvalEnum{"command", "file_read", "file_write", "network", "mcp_tool", "workspace_trust", "unknown"}
+	approvalOperationValues   = approvalEnum{"git", "gh", "go", "mise", "make", "npm", "npx", "pnpm", "yarn", "cargo", "python", "node", "docker", "kubectl", "curl", "wget", "ssh", "rm", "pdk", "herdr", "wt", "openspec", "unknown"}
+	// Declaration order defines the canonical sort order for offered options.
+	approvalOptionChoiceValues = approvalEnum{"once", "session", "persistent", "deny"}
+	// Declaration order defines the canonical match sort order within a choice.
 	approvalMatchValues          = approvalEnum{"exact", "prefix", "pattern", "any", "unknown"}
 	approvalRecommendationValues = approvalEnum{"once", "session", "persistent", "deny", "none", "unknown"}
 	approvalChoiceValues         = approvalEnum{"once", "session", "persistent", "deny", "unknown"}
@@ -251,6 +254,16 @@ func LoadApprovals(ledgerRoot string) ([]ApprovalEvent, error) {
 			continue
 		}
 		path := filepath.Join(eventsDir, name)
+		if !entry.Type().IsRegular() {
+			return nil, fmt.Errorf("approval event file %s: not a regular file", path)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return nil, fmt.Errorf("approval event file %s: %w", path, err)
+		}
+		if info.Size() > approvalMaxPayloadBytes {
+			return nil, fmt.Errorf("approval event file %s: exceeds 65536 bytes", path)
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil, fmt.Errorf("approval event file %s: %w", path, err)
@@ -433,7 +446,8 @@ func approvalParseStoredFields(top map[string]json.RawMessage, ev *ApprovalEvent
 	if err := json.Unmarshal(raw, &ts); err != nil || !strings.HasSuffix(ts, "Z") {
 		return approvalInputError(`invalid payload: field "ts" must be an RFC3339 timestamp in UTC`)
 	}
-	if _, err := time.Parse(time.RFC3339Nano, ts); err != nil {
+	parsed, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil || parsed.Format(time.RFC3339Nano) != ts {
 		return approvalInputError(`invalid payload: field "ts" must be an RFC3339 timestamp in UTC`)
 	}
 	ev.Timestamp = ts
@@ -728,7 +742,7 @@ func approvalCheckChoiceConsistency(ev ApprovalEvent) error {
 		}
 		return nil
 	}
-	if ev.ChoiceSource == "unknown" {
+	if ev.ChoiceSource != "observed" && ev.ChoiceSource != "human_report" {
 		return approvalInputError(`invalid payload: field "choice_source" must be observed or human_report when choice is known`)
 	}
 	return nil
@@ -746,35 +760,11 @@ func approvalOptionLess(a, b ApprovalOption) bool {
 }
 
 func approvalChoiceRank(choice string) int {
-	switch choice {
-	case "once":
-		return 0
-	case "session":
-		return 1
-	case "persistent":
-		return 2
-	case "deny":
-		return 3
-	}
-	return -1
+	return slices.Index(approvalOptionChoiceValues, choice)
 }
 
 func approvalMatchRank(match string) int {
-	switch match {
-	case "":
-		return 0
-	case "exact":
-		return 1
-	case "prefix":
-		return 2
-	case "pattern":
-		return 3
-	case "any":
-		return 4
-	case "unknown":
-		return 5
-	}
-	return -1
+	return slices.Index(approvalMatchValues, match)
 }
 
 // approvalOptionsCanonical reports whether opts is already in canonical

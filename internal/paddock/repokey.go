@@ -73,7 +73,7 @@ func resolveCanonicalGitCommonDir(ctx context.Context, dir string, runner cmdRun
 	if err != nil {
 		return "", fmt.Errorf("resolve git common dir for %s: %w", dir, err)
 	}
-	commonDir := strings.TrimSpace(string(out))
+	commonDir := strings.TrimSuffix(string(out), "\n")
 	canonical, err := filepath.EvalSymlinks(commonDir)
 	if err != nil {
 		return "", fmt.Errorf("resolve symlinks for git common dir %s: %w", commonDir, err)

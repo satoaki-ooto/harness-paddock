@@ -41,7 +41,34 @@ func approvalRepoTestPerm(t *testing.T, path string) os.FileMode {
 	return info.Mode().Perm()
 }
 
+// approvalRepoTestSanitizeGitEnv clears ambient Git environment variables
+// for the duration of the test so ApprovalRepoCorrelationKey's git calls can
+// never resolve a repository through GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR,
+// GIT_INDEX_FILE, or injected GIT_CONFIG_* pairs. t.Setenv registers the
+// restore of each original value; os.Unsetenv removes the variable for the
+// test body. Tests calling this must not use t.Parallel().
+func approvalRepoTestSanitizeGitEnv(t *testing.T) {
+	t.Helper()
+	keys := []string{
+		"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+		"GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_COUNT",
+	}
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(key, "GIT_CONFIG_KEY_") || strings.HasPrefix(key, "GIT_CONFIG_VALUE_") {
+			keys = append(keys, key)
+		}
+	}
+	for _, k := range keys {
+		t.Setenv(k, "")
+		if err := os.Unsetenv(k); err != nil {
+			t.Fatalf("unset %s: %v", k, err)
+		}
+	}
+}
+
 func TestApprovalRepoCorrelationKeyLinkedWorktrees(t *testing.T) {
+	approvalRepoTestSanitizeGitEnv(t)
 	ctx := context.Background()
 	repo := initTestGitRepo(t, "sha1")
 	ledgerRoot := t.TempDir()
@@ -60,6 +87,7 @@ func TestApprovalRepoCorrelationKeyLinkedWorktrees(t *testing.T) {
 }
 
 func TestApprovalRepoCorrelationKeyDistinct(t *testing.T) {
+	approvalRepoTestSanitizeGitEnv(t)
 	ctx := context.Background()
 	repoA := initTestGitRepo(t, "sha1")
 	repoB := filepath.Join(t.TempDir(), "other-repo")
@@ -80,6 +108,7 @@ func TestApprovalRepoCorrelationKeyDistinct(t *testing.T) {
 }
 
 func TestApprovalRepoCorrelationKeyFormatAndOpacity(t *testing.T) {
+	approvalRepoTestSanitizeGitEnv(t)
 	ctx := context.Background()
 	// A hex-looking directory name makes a leak into the 32-hex key body
 	// detectable rather than structurally impossible.
@@ -132,6 +161,7 @@ func TestApprovalRepoCorrelationKeyFormatAndOpacity(t *testing.T) {
 }
 
 func TestApprovalRepoCorrelationKeyNonGit(t *testing.T) {
+	approvalRepoTestSanitizeGitEnv(t)
 	ctx := context.Background()
 	ledgerRoot := t.TempDir()
 	dir := t.TempDir()
@@ -149,6 +179,7 @@ func TestApprovalRepoCorrelationKeyNonGit(t *testing.T) {
 }
 
 func TestApprovalRepoCorrelationKeyEmptyLedgerRoot(t *testing.T) {
+	approvalRepoTestSanitizeGitEnv(t)
 	ctx := context.Background()
 	repo := initTestGitRepo(t, "sha1")
 	if _, err := ApprovalRepoCorrelationKey(ctx, "", repo); err == nil {
@@ -157,6 +188,7 @@ func TestApprovalRepoCorrelationKeyEmptyLedgerRoot(t *testing.T) {
 }
 
 func TestApprovalRepoCorrelationKeySecretFile(t *testing.T) {
+	approvalRepoTestSanitizeGitEnv(t)
 	ctx := context.Background()
 	repo := initTestGitRepo(t, "sha1")
 	ledgerRoot := t.TempDir()
@@ -180,6 +212,7 @@ func TestApprovalRepoCorrelationKeySecretFile(t *testing.T) {
 }
 
 func TestApprovalRepoCorrelationKeyReusesExistingSecret(t *testing.T) {
+	approvalRepoTestSanitizeGitEnv(t)
 	ctx := context.Background()
 	repo := initTestGitRepo(t, "sha1")
 	ledgerRoot := t.TempDir()
@@ -208,6 +241,7 @@ func TestApprovalRepoCorrelationKeyReusesExistingSecret(t *testing.T) {
 }
 
 func TestApprovalRepoCorrelationKeyCorruptSecret(t *testing.T) {
+	approvalRepoTestSanitizeGitEnv(t)
 	ctx := context.Background()
 	repo := initTestGitRepo(t, "sha1")
 
@@ -268,6 +302,7 @@ func TestApprovalRepoCorrelationKeyCorruptSecret(t *testing.T) {
 }
 
 func TestApprovalRepoCorrelationKeySecretPathIsDir(t *testing.T) {
+	approvalRepoTestSanitizeGitEnv(t)
 	ctx := context.Background()
 	repo := initTestGitRepo(t, "sha1")
 	ledgerRoot := t.TempDir()
@@ -285,6 +320,7 @@ func TestApprovalRepoCorrelationKeySecretPathIsDir(t *testing.T) {
 }
 
 func TestApprovalRepoCorrelationKeyConcurrent(t *testing.T) {
+	approvalRepoTestSanitizeGitEnv(t)
 	ctx := context.Background()
 	repo := initTestGitRepo(t, "sha1")
 	ledgerRoot := t.TempDir()
@@ -335,5 +371,34 @@ func TestApprovalRepoCorrelationKeyConcurrent(t *testing.T) {
 	}
 	if perm := approvalRepoTestPerm(t, approvalsDir); perm != 0o700 {
 		t.Fatalf("approvals dir mode = %o, want 700", perm)
+	}
+}
+
+// TestApprovalRepoGitCommonDirTrailingSpace verifies the git common dir
+// resolution keeps a trailing space in the path: only the newline git
+// appends is trimmed, so a repository whose common dir ends in whitespace
+// still resolves to the correct canonical directory.
+func TestApprovalRepoGitCommonDirTrailingSpace(t *testing.T) {
+	tmp := t.TempDir()
+	plain := filepath.Join(tmp, "a.git")
+	spaced := plain + " "
+	for _, dir := range []string{plain, spaced} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner := func(context.Context, string, ...string) ([]byte, error) {
+		return []byte(spaced + "\n"), nil
+	}
+	got, err := resolveCanonicalGitCommonDir(context.Background(), tmp, runner)
+	if err != nil {
+		t.Fatalf("resolveCanonicalGitCommonDir failed: %v", err)
+	}
+	want, err := filepath.EvalSymlinks(spaced)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%q): %v", spaced, err)
+	}
+	if got != want {
+		t.Fatalf("resolveCanonicalGitCommonDir = %q, want %q", got, want)
 	}
 }

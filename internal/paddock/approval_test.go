@@ -879,6 +879,8 @@ func TestApprovalLoadApprovalsStoredRejections(t *testing.T) {
 		{"ts with offset", func(m map[string]any) { m["ts"] = "2026-01-01T00:00:00+09:00" }, `field "ts" must be an RFC3339`},
 		{"ts no zone", func(m map[string]any) { m["ts"] = "2026-01-01T00:00:00" }, `field "ts" must be an RFC3339`},
 		{"ts bad format", func(m map[string]any) { m["ts"] = "2026-01-01 00:00:00Z" }, `field "ts" must be an RFC3339`},
+		{"ts comma fraction", func(m map[string]any) { m["ts"] = "2026-01-01T00:00:00,123Z" }, `field "ts" must be an RFC3339`},
+		{"ts non-canonical fraction", func(m map[string]any) { m["ts"] = "2026-01-01T00:00:00.100Z" }, `field "ts" must be an RFC3339`},
 		{"repository bad", func(m map[string]any) { m["repository"] = "bogus" }, `field "repository" must match ^rc1-`},
 		{"repository number", func(m map[string]any) { m["repository"] = 123 }, `field "repository" must match ^rc1-`},
 		{"extra stored key", func(m map[string]any) { m["pane_id"] = "w1:p1" }, "unsupported field in top-level object"},

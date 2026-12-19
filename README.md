@@ -244,6 +244,29 @@ pdk hook run pre-push [-- <remote-name> [<remote-url>]]   # what git invokes
 pdk approval record [--repo-context] [--ledger-dir DIR] [--json] < payload.json
 ```
 
+Minimal valid payload (a Git command observation):
+
+```json
+{
+  "kind": "approval",
+  "harness": "agy",
+  "request_kind": "command",
+  "operation": "git",
+  "offered": [
+    {"choice": "once"},
+    {"choice": "session", "match": "prefix"},
+    {"choice": "persistent", "match": "prefix"},
+    {"choice": "deny"}
+  ],
+  "recommendation": "once",
+  "choice": "unknown",
+  "choice_source": "unknown",
+  "effective_scope": {"duration": "unknown", "match": "unknown", "target": "unknown"}
+}
+```
+
+Required fields: `kind`, `harness`, `request_kind`, `operation`, `offered`, `recommendation`, `choice`, `choice_source`, `effective_scope` (`subject` is optional). Inside `offered`, `match` is required for `session`/`persistent` options and must be omitted for `once`/`deny`. Full enumerations and constraints live in [`openspec/specs/approval-history/spec.md`](openspec/specs/approval-history/spec.md).
+
 - Reads a single JSON observation payload (at most 65536 bytes) from **stdin**; all content comes from the payload — there are no field, subject, run, or role flags. `--json` prints the stored event.
 - `--repo-context` (opt-in) attaches an opaque `repository` correlation key (`rc1-<32hex>`) derived via HMAC-SHA256 with a per-ledger-root `0600` secret over the canonical `git-common-dir` — identical across linked `wt` worktrees, never disclosing repository names or paths. Without it no `repository` key is stored; outside Git it fails (exit `1`).
 - `subject` (`run_id`, `role`) is **explicit-only**: taken solely from the payload and never auto-populated from observer Herdr/run state; `pane_id` is never stored.
