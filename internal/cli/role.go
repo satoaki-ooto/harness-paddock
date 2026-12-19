@@ -208,7 +208,7 @@ func runRoleSet(prog string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s role set: %v\n", prog, err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "assigned %s -> %s (%s)\n", opts.target, opts.role, opts.stateFile)
+	fmt.Fprintf(stdout, "assigned %s -> %s (%s)\n", opts.target, escapeForTerminal(opts.role), opts.stateFile)
 	return 0
 }
 
