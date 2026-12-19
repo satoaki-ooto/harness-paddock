@@ -64,8 +64,8 @@ func approvalTestMutateJSON(t *testing.T, mutate func(map[string]any)) []byte {
 	return approvalTestJSON(t, m)
 }
 
-// offeredJSON marshals a payload whose offered field is val.
-func offeredJSON(t *testing.T, val any) []byte {
+// approvalTestOfferedJSON marshals a payload whose offered field is val.
+func approvalTestOfferedJSON(t *testing.T, val any) []byte {
 	t.Helper()
 	return approvalTestMutateJSON(t, func(m map[string]any) { m["offered"] = val })
 }
@@ -457,7 +457,7 @@ func TestApprovalParsePayloadRejections(t *testing.T) {
 			map[string]any{"choice": "session", "match": "prefix"},
 		}, "offered[1] duplicates an earlier option"},
 	} {
-		add("offered "+tc.name, offeredJSON(t, tc.val), tc.want)
+		add("offered "+tc.name, approvalTestOfferedJSON(t, tc.val), tc.want)
 	}
 
 	// effective_scope violations.
@@ -615,7 +615,7 @@ func TestApprovalParsePayloadNoEcho(t *testing.T) {
 		{"command field", approvalTestMutateJSON(t, func(m map[string]any) { m["command"] = canary })},
 		{"unknown field", approvalTestMutateJSON(t, func(m map[string]any) { m[canary] = "x" })},
 		{"operation", approvalTestMutateJSON(t, func(m map[string]any) { m["operation"] = canary })},
-		{"offered element", offeredJSON(t, []any{canary})},
+		{"offered element", approvalTestOfferedJSON(t, []any{canary})},
 		{"subject run_id", approvalTestMutateJSON(t, func(m map[string]any) {
 			m["subject"] = map[string]any{"run_id": canary}
 		})},
