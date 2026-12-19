@@ -131,8 +131,9 @@ flowchart TD
     FinalRev -- "FAIL / accepted nit" --> ArchiveStep
 
     FinalRev -- "PASS" --> GateInt{"Join gate (B2-Integrate): pdk gate check --run <run_id> --sha <sha> --workflow issue-to-pr --gate integrate"}
-    GateInt -- "exit 0" --> Coord["Stage B3: coordinator (claude-sonnet-5-5, dedicated tab, /pr-create) — Verify preconditions, pdk gate check --gate push --sha <HEAD> exits 0 before every push, git push, gh pr create (Closes #N, Change, Verification, Archive), watch CI & bots"]
-    GateInt -- "exit 3 (gate failed) / 1 (runtime) / 2 (usage)" --> FinalRev
+    GateInt -- "exit 0" --> Coord["Stage B3: coordinator (claude-sonnet-5-5, dedicated tab, /pr-create) — Verify preconditions, pdk gate check --run <run_id> --workflow issue-to-pr --gate push --sha <HEAD> exits 0 before every push, git push, gh pr create (Closes #N, Change, Verification, Archive), watch CI & bots"]
+    GateInt -- "exit 3 (gate failed)" --> FinalRev
+    GateInt -- "exit 1 (runtime) / 2 (usage)" --> StopGateErr["STOP: operator remediation (runtime/usage error)"]
     Coord --> BotCheck{"Bot review findings?"}
 
     BotCheck -- "False positive / known decision" --> ReplyResolve["coordinator: reply with evidence & resolve"]
@@ -141,7 +142,8 @@ flowchart TD
     EscalateTL --> EscalatedDecision["Decision (or Escalation to Design Doc)"] --> FixCoder
     FixCoder --> ReRev["MANDATORY GATE: reviewer (read-only) — Re-review fix commit (PASS)"]
     ReRev -- "FAIL" --> FixCoder
-    ReRev -- "PASS" --> CoordPush["coordinator: pdk gate check --run <run_id> --sha <new-HEAD> --workflow issue-to-pr --gate push (exit 0) -> git push & re-watch CI/bots"]
+    ReRev -- "PASS" --> FFMerge["Commander: git merge --ff-only <fix-sha> (fast-forward PR branch to reviewed SHA)"]
+    FFMerge --> CoordPush["coordinator: pdk gate check --run <run_id> --sha <new-HEAD> --workflow issue-to-pr --gate push (exit 0) -> git push & re-watch CI/bots"]
     CoordPush --> BotCheck
 
     BotCheck -- "All CI checks green AND all AI bot reviews settled<br/>with 0 unresolved threads" --> MergeAuth{"Merge authorized?"}
@@ -189,6 +191,8 @@ sequenceDiagram
             Coder-->>Coord: Commit SHA + mise run ci PASS
             Coord->>Rev: Mandatory re-review of fix commit
             Rev-->>Coord: PASS
+            Coord->>Lead: Fast-forward PR branch (git merge --ff-only <fix-sha>)
+            Lead-->>Coord: PR branch at <new-HEAD>
             Coord->>Coord: pdk gate check --run <run_id> --sha <new-HEAD> --workflow issue-to-pr --gate push (exit 0)
             Coord->>GH: git push & re-watch
         end
@@ -197,6 +201,8 @@ sequenceDiagram
         Coder-->>Coord: Commit SHA + mise run ci PASS
         Coord->>Rev: Mandatory re-review of fix commit
         Rev-->>Coord: PASS
+        Coord->>Lead: Fast-forward PR branch (git merge --ff-only <fix-sha>)
+        Lead-->>Coord: PR branch at <new-HEAD>
         Coord->>Coord: pdk gate check --run <run_id> --sha <new-HEAD> --workflow issue-to-pr --gate push (exit 0)
         Coord->>GH: git push & re-watch
     end

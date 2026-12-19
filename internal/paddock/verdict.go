@@ -44,9 +44,10 @@ type VerdictListRequest struct {
 // RecordVerdict validates req, resolves the caller's provenance, normalizes
 // the commit SHA and repo key, and appends a kind="verdict" event to the
 // run's ledger. Under HERDR_ENV=1 the pane identity is verified via
-// ResolvePaneContext and explicit flags may only confirm (never contradict
-// or backfill) the recorded identity; outside Herdr the explicit --run and
-// --role flags supply asserted provenance.
+// ResolvePaneContext: explicit flags may confirm but never contradict a
+// non-empty recorded identity field, --wi and --mode may backfill empty
+// pane fields, and --run, --role, and --slot never backfill; outside Herdr
+// the explicit --run and --role flags supply asserted provenance.
 func RecordVerdict(ctx context.Context, req VerdictRecordRequest, fetchSnapshot func(context.Context) (Snapshot, error)) (Event, string, error) {
 	if err := validateVerdictRecordInput(req); err != nil {
 		return Event{}, "", err
