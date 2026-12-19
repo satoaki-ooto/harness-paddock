@@ -56,19 +56,29 @@ func ResolveRepoKeyOrCWD(ctx context.Context, dir string) (string, error) {
 	return FormatRepoKey(filepath.Base(canonical), canonical), nil
 }
 
-// resolveRepoKeyWith runs `git rev-parse --git-common-dir` via runner and
-// formats the canonical "<repo-key>" for the result.
+// resolveRepoKeyWith formats the canonical "<repo-key>" for the git common
+// dir containing dir.
 func resolveRepoKeyWith(ctx context.Context, dir string, runner cmdRunner) (string, error) {
+	canonical, err := resolveCanonicalGitCommonDir(ctx, dir, runner)
+	if err != nil {
+		return "", err
+	}
+	return FormatRepoKey(repoKeyRawName(canonical), canonical), nil
+}
+
+// resolveCanonicalGitCommonDir runs `git rev-parse --git-common-dir` via
+// runner and returns the symlink-resolved absolute common dir.
+func resolveCanonicalGitCommonDir(ctx context.Context, dir string, runner cmdRunner) (string, error) {
 	out, err := runner(ctx, "git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return "", fmt.Errorf("resolve git common dir for %s: %w", dir, err)
 	}
-	commonDir := strings.TrimSpace(string(out))
+	commonDir := strings.TrimSuffix(string(out), "\n")
 	canonical, err := filepath.EvalSymlinks(commonDir)
 	if err != nil {
 		return "", fmt.Errorf("resolve symlinks for git common dir %s: %w", commonDir, err)
 	}
-	return FormatRepoKey(repoKeyRawName(canonical), canonical), nil
+	return canonical, nil
 }
 
 // isNotGitRepositoryError reports whether err is git's upward-discovery

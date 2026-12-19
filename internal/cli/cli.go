@@ -55,6 +55,8 @@ func Run(prog string, args []string, stdout, stderr io.Writer) int {
 		return runMemory(prog, args[1:], stdout, stderr)
 	case "hook":
 		return runHook(prog, args[1:], stdout, stderr, os.Stdin)
+	case "approval":
+		return runApproval(prog, args[1:], os.Stdin, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "%s: unknown subcommand %q\n", prog, args[0])
 		printUsage(prog, stderr)
@@ -63,7 +65,7 @@ func Run(prog string, args []string, stdout, stderr io.Writer) int {
 }
 
 func printUsage(prog string, w io.Writer) {
-	fmt.Fprintf(w, "Usage:\n  %s <subcommand> [flags]\n\nSubcommands:\n  list    List Herdr workspaces, tabs, panes, agents, and roles\n  context  Print the calling pane's verified role/run identity\n  role    Inspect and assign roles (list, get, set, unset)\n  workflow  Inspect and validate workflow definitions (list, get, validate)\n  spawn   Launch a role-assigned agent in a worktree or sibling pane\n  close   Close a managed pane/agent and remove it from state.json\n  skill   Manage the embedded agent skill (print, install, uninstall)\n  verdict Record and list review verdicts in the shared event ledger\n  gate    Evaluate join gate verdicts for a run/commit (check)\n  memory  Record and list derived project memory in the shared event ledger\n  hook    Manage the paddock git pre-push hook (install, status, uninstall, run)\n", prog)
+	fmt.Fprintf(w, "Usage:\n  %s <subcommand> [flags]\n\nSubcommands:\n  list    List Herdr workspaces, tabs, panes, agents, and roles\n  context  Print the calling pane's verified role/run identity\n  role    Inspect and assign roles (list, get, set, unset)\n  workflow  Inspect and validate workflow definitions (list, get, validate)\n  spawn   Launch a role-assigned agent in a worktree or sibling pane\n  close   Close a managed pane/agent and remove it from state.json\n  skill   Manage the embedded agent skill (print, install, uninstall)\n  verdict Record and list review verdicts in the shared event ledger\n  gate    Evaluate join gate verdicts for a run/commit (check)\n  memory  Record and list derived project memory in the shared event ledger\n  hook    Manage the paddock git pre-push hook (install, status, uninstall, run)\n  approval  Record and list approval observations (record, list)\n", prog)
 }
 
 func runList(prog string, args []string, stdout, stderr io.Writer) int {

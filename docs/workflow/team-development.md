@@ -15,31 +15,35 @@ A single thread of **verifiable completion** flows downward across all artifacts
 flowchart LR
     DD["Track A1: Design Doc<br/>planner (/design-doc-coach) + reviewer + coordinator PR"]
     IS["Track A2: Issue (Intent-only)<br/>fresh planner (/issue-create) + optional researcher -> gh issue + Milestone"]
-    OS["Track B1: OpenSpec Change (1:1)<br/>planner + tech-lead + reviewer PASS -> commit on base branch"]
-    IM["Track B2: Parallel Impl & Archive<br/>per-WI worktree coders + per-WI reviewer -> integrate + tasks.md + openspec archive + final reviewer"]
+    OS["Track B1: OpenSpec Change (1:1)<br/>commander (Issue worktree) + planner + tech-lead + reviewer PASS -> commit on Issue branch"]
+    IM["Track B2: Parallel Impl & Archive<br/>per-WI worktree coders + per-WI reviewer -> integrate in Issue worktree + tasks.md + openspec archive + final reviewer"]
     PR["Track B3: Verify & PR<br/>coordinator (/pr-create: Closes #N, Verification, Archive) -> CI/bots -> merge"]
 
     DD -- "Merged Design Doc<br/>(1 Stage = 1 Issue, fresh context)" --> IS
-    IS -- "Issue with Done when<br/>(1 Issue = 1 Change)" --> OS
+    IS -- "Issue with Done when<br/>(1 Issue = 1 Change = 1 Issue worktree)" --> OS
     OS -- "Committed openspec/changes/<N>-<slug>/<br/>(auto-proceed on PASS)" --> IM
     IM -- "Final reviewer PASS<br/>(incl. archive commit)" --> PR
 ```
 
 - **Context boundary**: Issue creation starts with a fresh `planner` reading only the merged Design Doc and codebase (not the Design Doc wall-climbing transcript), preventing conversation history from leaking into Issues.
 - **Intent-only Issues, Contract-locked OpenSpec Changes**: Issues hold only intent (`Goal`, `Why now`, `Done when`, `Out of scope`, optional `Reproduction` and `References`). Implementation impact, API/error/file-boundary contracts, and parallel task decomposition live in the 1:1 OpenSpec Change (`openspec/changes/<N>-<slug>/`).
-- **Commit-before-branch**: OpenSpec artifacts (`proposal.md`, `specs/`, optional `design.md`, `tasks.md`) are reviewed and committed on the base branch before splitting per-WI worktrees, so every parallel `coder` starts from the same locked spec.
+- **Root checkout vs Issue worktree**: The root `worktree-lead` treats the root checkout as an orchestration location (not a required branch name). Stage B0 runs there — read Issue #N + Design Doc, verify `Done when`, select the starting commit, create the Issue branch and a dedicated Issue worktree, verify location / branch / `HEAD` — then hands Stages B1–B3 to one Issue-specific `commander` inside that worktree. Post-merge cleanup returns to the root `worktree-lead`.
+- **Commit-before-branch**: OpenSpec artifacts (`proposal.md`, `specs/`, optional `design.md`, `tasks.md`) are reviewed and committed on the Issue branch before splitting per-WI worktrees, so every parallel `coder` starts from the same locked spec.
 
 ## Role Topology
 
 ```mermaid
 flowchart TD
-    Human["Human"] <--> Lead["worktree-lead / Commander (root repo: base branch)"]
-    Lead --> Planner["planner (/design-doc-coach, /issue-create, OpenSpec change drafting)"]
-    Lead --> TechLead["tech-lead (read-only: design.md contracts, trade-offs, Escalations, PR triage)"]
+    Human["Human"] <--> Lead["worktree-lead (root checkout: cross-Issue orchestration, human interface)"]
+    Lead -- "Track A orchestration" --> Planner["planner (/design-doc-coach, /issue-create, OpenSpec change drafting)"]
+    Lead -- "B0: start commit -> Issue branch -> Issue worktree -> verify -> handoff" --> Cmdr["commander (Issue worktree: owns Stages B1-B3 for Issue #N)"]
+    Cmdr -- "B1" --> Planner
+
+    Cmdr --> TechLead["tech-lead (read-only: design.md contracts, trade-offs, Escalations, PR triage)"]
     TechLead --> Researcher["researcher (read-only: 1 question = 1 session /ask)"]
 
-    Lead --> CoderA["coder A (worktree-1: implement + verify + local commit)"]
-    Lead --> CoderB["coder B (worktree-2: parallel WI, implement + verify + local commit)"]
+    Cmdr --> CoderA["coder A (WI worktree: implement + verify + local commit)"]
+    Cmdr --> CoderB["coder B (WI worktree: parallel WI, implement + verify + local commit)"]
 
     Planner --> Reviewer["reviewer (read-only: PASS / FAIL)"]
     CoderA --> Reviewer
@@ -48,20 +52,22 @@ flowchart TD
     Reviewer -- "Final PASS (incl. archive)" --> Coord["coordinator (claude-sonnet-5-5: /pr-create, push, bot watch, resolve, merge)"]
     Coord -- "simple bug" --> CoderA
     Coord -- "tech / spec question" --> TechLead
-    Coord -- "scope / approval" --> Lead
+    Coord -- "scope / merge approval" --> Lead
+    Cmdr -- "Escalation / run completion" --> Lead
 ```
 
 ## Roles, Responsibilities & Lifecycle Policy
 
 | Role | Workspace | Model Tier | Lifecycle | Permissions & Responsibilities |
 | :--- | :--- | :--- | :--- | :--- |
-| **`worktree-lead`** *(Commander)* | Root repo (base branch) | Standard–High | Session-long | Human interface, `Done when` entry gate, overall progress, base/WI worktree lifecycle, Escalation stop/routing, context/nit handoff & cleanup decisions |
-| **`planner`** | Dedicated tab (root repo or base-branch worktree) | Standard | Task-scoped (close when doc/artifacts done) | Design Doc wall-climbing (`/design-doc-coach`), fresh-session Issue drafting (`/issue-create`), and Track B1 OpenSpec Change authoring (`proposal.md`, `specs/<cap>/spec.md`, `tasks.md`). Read-only except writing approved Design Docs or `openspec/changes/<N>-<slug>/` |
+| **`worktree-lead`** | Root checkout (orchestration location — not tied to a branch name) | Standard–High | Session-long (cross-Issue) | Human interface, cross-Issue coordination, Track A orchestration, Stage B0 setup & handoff (read Issue, verify observable `Done when`, select starting commit, create Issue branch → dedicated Issue worktree → verify location/branch/`HEAD`, hand off to `commander`), Escalation routing, and post-merge cleanup (`wt remove` when authorized, cross-Issue follow-ups, `git pull --ff-only`) |
+| **`commander`** | Dedicated Issue worktree | Standard (`agy` / `gemini-4-neon-medium`) | Issue-scoped (one Issue = one Commander, owns Stages B1–B3) | Orchestrate a single Issue end-to-end inside its worktree: work planning, create/verify WI branches & worktrees from the exact committed spec SHA, delegate roles under one `run_id`, gate reviews, integrate WI commits in the Issue worktree, and coordinate PR delivery (incl. fast-forwarding the PR branch after bot-fix re-review PASS). Delegates implementation to `coder`; no source edits |
+| **`planner`** | Dedicated tab (root checkout for Track A; Issue worktree for Track B1) | Standard | Task-scoped (close when doc/artifacts done) | Design Doc wall-climbing (`/design-doc-coach`), fresh-session Issue drafting (`/issue-create`), and Track B1 OpenSpec Change authoring (`proposal.md`, `specs/<cap>/spec.md`, `tasks.md`). Read-only except writing approved Design Docs or `openspec/changes/<N>-<slug>/` |
 | **`researcher`** | Dedicated tab | Medium (`swe-2-1-high`) | Ephemeral (**1 question = 1 session**, close immediately) | Single-question, fact-based codebase & primary-source verification using `/ask` (read-only; emits `CONFIRMED / WRONG / PARTIAL`) |
 | **`tech-lead`** | Dedicated tab | High (`claude-opus-5-5`) | **Phase-scoped (keep alive until phase finishes)** | Author/lock `design.md` (`Inherited decisions`, `Decisions`, `Risks / Trade-offs`, `Escalation`), lock API/error/file-boundary contracts for parallel WIs in Track B1, and resolve PR/bot escalations (read-only; keep alive across Track B1–B3 as needed to avoid cold restarts) |
-| **`coder`** | Dedicated worktree (parallelizable) | Coding-focused (`swe-2-flash-max`) | Worktree-scoped (keep until WI PASS / integrated) | Implement, run task `検証:` + `mise run ci`, and create clean local `git commit` for a single WI or fix. During integration, updates `tasks.md` checkboxes and creates the separate `chore(openspec): archive <name>` commit (no `git push`, `merge`, or worktree removal) |
+| **`coder`** | Dedicated worktree (WI / fix; parallelizable) | Coding-focused (`swe-2-flash-max`) | Worktree-scoped (keep until WI PASS / integrated) | Implement, run task `検証:` + `mise run ci`, and create clean local `git commit` for a single WI or fix. During integration in the Issue worktree, updates `tasks.md` checkboxes and creates the separate `chore(openspec): archive <name>` commit (no `git push`, `merge`, or worktree removal) |
 | **`reviewer`** | Dedicated tab (target worktree) | High (`claude-opus-5-5`) | Gate-scoped (close after PASS) | Independent review of Design Docs, OpenSpec Change artifacts (`openspec validate --strict`, `Done when` <-> Scenario coverage, Escalations, WI file boundaries), per-WI diffs, and final integrated + archive commits; emits PASS/FAIL verdicts (strictly read-only; no git/PR mutations) |
-| **`coordinator`** | Dedicated tab (target worktree) | Mid-tier (`claude-sonnet-5-5`) | **PR-scoped (keep alive from push through merge)** | Post-review delivery via `/pr-create`: verify preconditions (`all_done`, no open Escalation, archive present), push branch, create PR (`Closes #N`, `Change`, `Verification`, `Archive`), watch CI & AI bot reviews, triage with evidence, reply/resolve threads, and execute authorized PR merge (no source or spec edits) |
+| **`coordinator`** | Dedicated tab (target worktree; Issue worktree in Track B) | Mid-tier (`claude-sonnet-5-5`) | **PR-scoped (keep alive from push through merge)** | Post-review delivery via `/pr-create`: verify preconditions (`all_done`, no open Escalation, archive present), push branch, create PR (`Closes #N`, `Change`, `Verification`, `Archive`), watch CI & AI bot reviews, triage with evidence, reply/resolve threads, and execute authorized PR merge (no source or spec edits) |
 
 ---
 
@@ -95,9 +101,10 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    Start["Stage B0: worktree-lead (root repo: main) — Read Issue #N + Design Doc, verify Done when exists, create base branch"] --> HasDW{"Issue has observable<br/>Done when?"}
+    Start["Stage B0: worktree-lead (root checkout) — Read Issue #N + Design Doc"] --> HasDW{"Issue has observable<br/>Done when?"}
     HasDW -- "No" --> StopDW["STOP: Do not write proposal; return to Issue/Human to define Done when"]
-    HasDW -- "Yes" --> B1Plan["Stage B1: planner (base-branch worktree) — Create openspec/changes/<N>-<slug>/: proposal.md, specs/<cap>/spec.md (WHEN/THEN), tasks.md (with 検証:)"]
+    HasDW -- "Yes" --> B0Setup["worktree-lead — Select starting commit (<start>), create Issue branch, create dedicated Issue worktree, verify location / branch / HEAD"]
+    B0Setup -- "handoff" --> B1Plan["Stage B1: commander (Issue worktree) coordinates planner — Create openspec/changes/<N>-<slug>/: proposal.md, specs/<cap>/spec.md (WHEN/THEN), tasks.md (with 検証:)"]
 
     B1Plan --> NeedDesign{"Design choices, contracts,<br/>or parallel WI split needed?"}
     NeedDesign -- "Yes" --> B1TL["tech-lead (keep alive) + 1-question researcher (/ask) — Lock design.md (Inherited decisions, Decisions, Escalation) & disjoint WI file boundaries"]
@@ -107,9 +114,9 @@ flowchart TD
     B1Esc -- "Yes (Revisit trigger hit)" --> StopEsc["STOP: Escalate to Human -> reopen Design Doc Key decisions (Track A1)"]
     B1Esc -- "No" --> B1Rev["MANDATORY GATE: reviewer (read-only) — openspec validate --strict + Done when <-> Scenario coverage + WI split safety"]
     B1Rev -- "FAIL" --> B1Plan
-    B1Rev -- "PASS (auto-proceed)" --> B1Commit["Commit openspec/changes/<N>-<slug>/ on base branch -> close planner"]
+    B1Rev -- "PASS (auto-proceed)" --> B1Commit["commander: commit openspec/changes/<N>-<slug>/ on Issue branch -> close planner"]
 
-    B1Commit --> SplitWT["Stage B2: Create per-WI worktrees branched from base-branch spec commit"]
+    B1Commit --> SplitWT["Stage B2: commander — Create per-WI branches + dedicated worktrees from exact committed spec SHA; verify location / branch / HEAD before coder handoff"]
     SplitWT --> CoderA["coder A (worktree WI-1) — implement + task 検証 + mise run ci + local commit (do not edit tasks.md)"]
     SplitWT --> CoderB["coder B (worktree WI-2) — implement + task 検証 + mise run ci + local commit (do not edit tasks.md)"]
 
@@ -119,19 +126,19 @@ flowchart TD
     RevA -- "FAIL / accepted nit" --> CoderA
     RevB -- "FAIL / accepted nit" --> CoderB
 
-    RevA -- "PASS (record deferred nits/decisions)" --> Integrate["Stage B2-Integrate: Integrate WI commits into base-branch worktree (ff / cherry-pick / merge)"]
+    RevA -- "PASS (record deferred nits/decisions)" --> Integrate["Stage B2-Integrate: commander or integration coder — Integrate WI commits into Issue worktree on Issue branch (ff / cherry-pick / merge)"]
     RevB -- "PASS (record deferred nits/decisions)" --> Integrate
 
     Integrate --> HasWI3{"Integration WI needed?"}
-    HasWI3 -- "Yes" --> CoderInt["coder (base-branch worktree) — wire integration + E2E tests + local commit"] --> ArchiveStep
+    HasWI3 -- "Yes" --> CoderInt["coder (Issue worktree) — wire integration + E2E tests + local commit"] --> ArchiveStep
     HasWI3 -- "No" --> ArchiveStep
 
-    ArchiveStep["coder (base-branch worktree) — Mark tasks.md [x], verify every Done when item & mise run ci, run openspec archive <name> -y as separate commit"]
-    ArchiveStep --> FinalRev["MANDATORY GATE: reviewer (read-only) — Review main..HEAD (code + Done when evidence + archive commit + openspec/specs/ diff)"]
+    ArchiveStep["coder (Issue worktree) — Mark tasks.md [x], verify every Done when item & mise run ci, run openspec archive <name> -y as separate commit"]
+    ArchiveStep --> FinalRev["MANDATORY GATE: reviewer (read-only) — Review <start>..HEAD (code + Done when evidence + archive commit + openspec/specs/ diff)"]
     FinalRev -- "FAIL / accepted nit" --> ArchiveStep
 
     FinalRev -- "PASS" --> GateInt{"Join gate (B2-Integrate): pdk gate check --run <run_id> --sha <sha> --workflow issue-to-pr --gate integrate"}
-    GateInt -- "exit 0" --> Coord["Stage B3: coordinator (claude-sonnet-5-5, dedicated tab, /pr-create) — Verify preconditions, pdk gate check --run <run_id> --workflow issue-to-pr --gate push --sha <HEAD> exits 0 before every push, git push, gh pr create (Closes #N, Change, Verification, Archive), watch CI & bots"]
+    GateInt -- "exit 0" --> Coord["Stage B3: coordinator (claude-sonnet-5-5, Issue worktree, /pr-create) — Verify preconditions, pdk gate check --run <run_id> --workflow issue-to-pr --gate push --sha <HEAD> exits 0 before every push, git push, gh pr create (Closes #N, Change, Verification, Archive), watch CI & bots"]
     GateInt -- "exit 3 (gate failed)" --> FinalRev
     GateInt -- "exit 1 (runtime) / 2 (usage)" --> StopGateErr["STOP: operator remediation (runtime/usage error)"]
     Coord --> BotCheck{"Bot review findings?"}
@@ -142,27 +149,28 @@ flowchart TD
     EscalateTL --> EscalatedDecision["Decision (or Escalation to Design Doc)"] --> FixCoder
     FixCoder --> ReRev["MANDATORY GATE: reviewer (read-only) — Re-review fix commit (PASS)"]
     ReRev -- "FAIL" --> FixCoder
-    ReRev -- "PASS" --> FFMerge["worktree-lead (Commander, in PR-branch worktree): git merge --ff-only <fix-sha> (fast-forward PR branch to reviewed SHA)"]
+    ReRev -- "PASS" --> FFMerge["commander (Issue worktree): git merge --ff-only <fix-sha> — fast-forward PR branch (Issue branch) to reviewed SHA"]
     FFMerge -- "ff impossible: rebase onto current PR-branch HEAD" --> FixCoder
     FFMerge --> CoordPush["coordinator: pdk gate check --run <run_id> --sha <new-HEAD> --workflow issue-to-pr --gate push (exit 0) -> git push & re-watch CI/bots"]
     CoordPush --> BotCheck
 
     BotCheck -- "All CI checks green AND all AI bot reviews settled<br/>with 0 unresolved threads" --> MergeAuth{"Merge authorized?"}
-    MergeAuth -- "Escalate to worktree-lead / Human" --> MergeAuth
+    MergeAuth -- "Escalate to root worktree-lead / Human" --> MergeAuth
     MergeAuth -- "Yes" --> Merge["coordinator: gh pr merge (Closes #N + updates specs)"]
-    Merge --> Cleanup["Stage B3-Cleanup: worktree-lead (root repo) — Record Workflow follow-up / deferred nits on downstream Issues, pdk close agents, wt remove -D (when authorized), git pull --ff-only"]
+    Merge --> Cleanup["Stage B3-Cleanup: worktree-lead (root checkout) — Record Workflow follow-up / deferred nits on downstream Issues, pdk close agents, wt remove -D WI/Issue worktrees (when authorized), update local default branch (e.g., git fetch / git pull --ff-only if checked out)"]
 ```
 
 ### Track B Key Rules
+- **Dedicated Issue worktree per Issue**: The root `worktree-lead` only performs Stage B0 in the root checkout — an orchestration location, not a required branch — then hands Stages B1–B3 to one Issue-specific `commander` inside the dedicated Issue worktree; WI integration and PR-branch fast-forwards happen there, never in the root checkout.
 - **No `Done when`, no Proposal**: OpenSpec only checks artifact file presence, not Issue content. Before creating `proposal.md`, verify Issue `#N` has an observable `Done when` checklist; stop if missing.
-- **Auto-proceed after Track B1 PASS**: Once `proposal.md`, `specs/`, optional `design.md`, and `tasks.md` pass `reviewer` (and have no open `Escalation`), commit them to the base branch and proceed directly to Stage B2 without waiting for extra human approval.
-- **Branch WI worktrees from the committed spec**: Create per-WI worktrees *after* committing `openspec/changes/<N>-<slug>/` on the base branch so every parallel `coder` sees the exact same specs and tasks.
-- **Avoid `tasks.md` merge conflicts**: Parallel `coder` worktrees only commit code and tests. Checkbox updates (`[x]`) in `tasks.md` are applied once during Stage B2 integration on the base branch.
-- **Archive before final review (Guardrail-strict)**: Run `openspec archive "<name>" -y` and commit it separately (`chore(openspec): archive <name>`) during Stage B2 integration so it passes through the mandatory final `reviewer` gate before `coordinator` pushes or opens the PR.
-- **Record verdicts & memory in the run ledger (Phase 2a)**: `reviewer` records commit-bound verdicts via `pdk verdict record --sha <sha> --result pass|fail --target wi|spec|final --summary "..."` — inside the spawned Herdr pane this binds `provenance: "verified"` to the pane's `run_id`/`role`/`slot` (e.g. `pdk verdict record --sha HEAD --result pass --target final --summary "..."`); outside Herdr (`HERDR_ENV != 1`) the same command requires explicit asserted-provenance flags, e.g. `pdk verdict record --sha <sha> --result pass --run <run-id> --role reviewer --target final --summary "..."` (`provenance: "asserted"`); `tech-lead`, `coder`, and `reviewer` persist deferred notes via `pdk memory add --type decision|nit|handoff --body "..." [--ref <file:line>]`; the Commander or coordinator reads them back with `pdk memory list --run <run_id>` for cross-phase handoff and PR/downstream-Issue follow-ups.
+- **Auto-proceed after Track B1 PASS**: Once `proposal.md`, `specs/`, optional `design.md`, and `tasks.md` pass `reviewer` (and have no open `Escalation`), commit them on the Issue branch and proceed directly to Stage B2 without waiting for extra human approval.
+- **Branch WI worktrees from the committed spec**: Create per-WI branches and dedicated worktrees *after* committing `openspec/changes/<N>-<slug>/` on the Issue branch, each from that exact committed spec SHA, so every parallel `coder` sees the exact same specs and tasks; verify worktree location / branch / `HEAD` before each coder handoff.
+- **Avoid `tasks.md` merge conflicts**: Parallel `coder` worktrees only commit code and tests. Checkbox updates (`[x]`) in `tasks.md` are applied once during Stage B2 integration in the Issue worktree.
+- **Archive before final review (Guardrail-strict)**: Run `openspec archive "<name>" -y` and commit it separately (`chore(openspec): archive <name>`) during Stage B2 integration in the Issue worktree so it passes through the mandatory final `reviewer` gate before `coordinator` pushes or opens the PR.
+- **Record verdicts & memory in the run ledger (Phase 2a)**: `reviewer` records commit-bound verdicts via `pdk verdict record --sha <sha> --result pass|fail --target wi|spec|final --summary "..."` — inside the spawned Herdr pane this binds `provenance: "verified"` to the pane's `run_id`/`role`/`slot` (e.g. `pdk verdict record --sha HEAD --result pass --target final --summary "..."`); outside Herdr (`HERDR_ENV != 1`) the same command requires explicit asserted-provenance flags, e.g. `pdk verdict record --sha <sha> --result pass --run <run-id> --role reviewer --target final --summary "..."` (`provenance: "asserted"`); `tech-lead`, `coder`, and `reviewer` persist deferred notes via `pdk memory add --type decision|nit|handoff --body "..." [--ref <file:line>]`; the Issue `commander` or coordinator reads them back with `pdk memory list --run <run_id>` for cross-phase handoff and PR/downstream-Issue follow-ups.
 - **Enforce join gates before integrate & push**: Workflows declare named gates in `+++` frontmatter as `gate_<name> = ["<role>:pass", ...]` (e.g. `gate_integrate`, `gate_push` in `issue-to-pr`, resolved against Role TOML names). `pdk gate check --run <run_id> --sha <sha> --workflow issue-to-pr --gate integrate` must exit `0` before the B2-Integrate -> B3 handoff, and `pdk gate check --run <run_id> --sha <new-HEAD> --workflow issue-to-pr --gate push` must exit `0` before every `git push` — including each post-bot-fix push, since every fix produces a new SHA and the gate is exact-SHA-bound (exit `3` = gate failed, `1` = runtime error, `2` = usage error; only `verified` `fleet` verdicts on the exact commit SHA count unless `--allow-asserted` is passed). Verdicts are read back with `pdk verdict list --run <run_id> [--wi <id>] [--sha <sha>]`. The opt-in hook lifecycle — `pdk hook install pre-push`, `pdk hook status pre-push`, `pdk hook uninstall pre-push`, and git-invoked `pdk hook run pre-push` — enforces the push gate automatically and never accepts asserted verdicts.
 - **Role relabel clears the `terminal_id` anchor**: `pdk role set <target> <new-role>` with a **pane-ID target** (ID containing `:`, the `ByPaneID` entry that `pdk context`/`pdk hook`/`pdk list` verify) assigning a *different* role clears the recorded `terminal_id` anchor while preserving run identity fields — the pane then fails closed in `pdk context`, `pdk list --run/--workflow`, and `pdk hook run pre-push` until re-spawned (purpose-only updates keep the anchor). An agent-name target updates only the `ByAgentName` entry and leaves a spawned pane's `ByPaneID` anchor untouched.
-- **Commander handoff precondition**: Before sending a re-review to `reviewer` or handing off to `coder` or `coordinator`, the Commander MUST confirm the upstream agent has settled (`idle`/`done`), read its output via `herdr agent read`, and verified the actual on-disk files / `git diff` / commit SHA match what the downstream prompt claims.
+- **Issue-`commander` handoff precondition**: Before sending a re-review to `reviewer` or handing off to `coder` or `coordinator`, the Issue `commander` MUST confirm the upstream agent has settled (`idle`/`done`), read its output via `herdr agent read`, and verified the actual on-disk files / `git diff` / commit SHA match what the downstream prompt claims.
 
 ## PR & Bot Review Triage Sequence
 
@@ -173,7 +181,8 @@ sequenceDiagram
     participant TL as tech-lead + researcher (/ask)
     participant Coder as coder (Devin)
     participant Rev as reviewer (Opus, read-only)
-    participant Lead as worktree-lead (root repo)
+    participant Cmdr as commander (Issue worktree)
+    participant Lead as worktree-lead (root checkout)
 
     Coord->>Coord: Verify preconditions (all_done, no open Escalation, archive commit present)
     Coord->>Coord: pdk gate check --run <run_id> --sha HEAD --workflow issue-to-pr --gate push (exit 0) + pdk memory list --run <run_id> for deferred nits/decisions
@@ -192,8 +201,8 @@ sequenceDiagram
             Coder-->>Coord: Commit SHA + mise run ci PASS
             Coord->>Rev: Mandatory re-review of fix commit
             Rev-->>Coord: PASS
-            Coord->>Lead: Fast-forward PR branch (in PR-branch worktree: git merge --ff-only <fix-sha>)
-            Lead-->>Coord: PR branch at <new-HEAD>
+            Coord->>Cmdr: Fast-forward PR branch (in Issue worktree: git merge --ff-only <fix-sha>)
+            Cmdr-->>Coord: PR branch at <new-HEAD>
             Coord->>Coord: pdk gate check --run <run_id> --sha <new-HEAD> --workflow issue-to-pr --gate push (exit 0)
             Coord->>GH: git push & re-watch
         end
@@ -202,8 +211,8 @@ sequenceDiagram
         Coder-->>Coord: Commit SHA + mise run ci PASS
         Coord->>Rev: Mandatory re-review of fix commit
         Rev-->>Coord: PASS
-        Coord->>Lead: Fast-forward PR branch (in PR-branch worktree: git merge --ff-only <fix-sha>)
-        Lead-->>Coord: PR branch at <new-HEAD>
+        Coord->>Cmdr: Fast-forward PR branch (in Issue worktree: git merge --ff-only <fix-sha>)
+        Cmdr-->>Coord: PR branch at <new-HEAD>
         Coord->>Coord: pdk gate check --run <run_id> --sha <new-HEAD> --workflow issue-to-pr --gate push (exit 0)
         Coord->>GH: git push & re-watch
     end
@@ -212,7 +221,7 @@ sequenceDiagram
     Lead-->>Coord: Merge authorized
     Coord->>GH: gh pr merge (Closes #N + specs archived)
     Coord-->>Lead: Merged SHA + Issue closed
-    Lead->>Lead: Record Workflow follow-up / deferred nits on downstream Issues, pdk close agents, git pull --ff-only
+    Lead->>Lead: Record Workflow follow-up / deferred nits on downstream Issues, pdk close agents, update local default branch (e.g., git fetch / git pull --ff-only if checked out)
 ```
 
 ## Non-Negotiable Guardrails
@@ -221,20 +230,21 @@ sequenceDiagram
 | :--- | :--- |
 | **1 Issue = 1 OpenSpec Change (`<N>-<slug>`)** | Keeps traceability 1:1 from Issue to Change to PR. If an Issue does not fit one Change, return to Design Doc `Stages` and split the Stage rather than creating multiple changes for one Issue. |
 | **No `Done when`, no Proposal** | `Done when` is the root of `specs/` Scenarios, `tasks.md` verification, and the PR `Verification` table. Stop before writing `proposal.md` if the Issue lacks observable `Done when` items. |
-| **Commit OpenSpec artifacts before branching WI worktrees** | Ensures every parallel `coder` worktree starts from the reviewed, locked `openspec/changes/<N>-<slug>/` snapshot and prevents spec drift across worktrees. |
+| **Commit OpenSpec artifacts before branching WI worktrees** | Ensures every parallel `coder` worktree starts from the reviewed, locked `openspec/changes/<N>-<slug>/` snapshot committed on the Issue branch and prevents spec drift across worktrees. |
+| **One Issue = one dedicated Issue worktree + `commander`** | The root `worktree-lead` runs Stage B0 in the root checkout (an orchestration location, not a required branch), creates the Issue branch and its dedicated worktree, verifies location/branch/`HEAD`, and hands Stages B1–B3 to the Issue `commander`; integration happens in the Issue worktree so parallel Issues never share a checkout. |
 | **Halt on unresolved `Escalation`** | If `design.md` records a Design Doc `Revisit trigger` hit in `Escalation`, stop implementation and reopen the Design Doc's `Key decisions` (Track A1) before proceeding or opening a PR. |
 | **Archive inside the PR before final `reviewer` PASS** | Merging the PR must atomically update `openspec/specs/`, close the Issue, and prove every `Done when` item. Committing `chore(openspec): archive <name>` before final review keeps `coordinator` strictly free of source/spec edits. |
-| **No unreviewed commit leaves a worktree** | Every Design Doc, OpenSpec Change, WI commit, archive commit, and fix/nit commit must receive a `reviewer` PASS before integration into the base branch or `git push` by `coordinator`. |
+| **No unreviewed commit leaves a worktree** | Every Design Doc, OpenSpec Change, WI commit, archive commit, and fix/nit commit must receive a `reviewer` PASS before integration into the Issue branch or `git push` by `coordinator`. |
 | **1 question = 1 `researcher` session (`/ask`)** | Prevents context bleed and runaway deep-dives; keeps factual verification focused and verifiable (`CONFIRMED / WRONG / PARTIAL`). |
 | **Manage role lifecycles intentionally** | Close ephemeral `researcher` sessions immediately, but keep `tech-lead` alive through Track B1/PR escalations and keep `coordinator` alive from push through merge to avoid cold-start overhead and context loss. |
 | **Preserve deferred nits & mid-phase decisions** | Before closing `reviewer` or `tech-lead`, persist any `## Workflow follow-up` items, deferred non-blocking nits, and micro-decisions affecting downstream Phases into the run ledger via `pdk memory add --type decision|nit|handoff` (read back with `pdk memory list --run <run_id>`), the PR body, or downstream Issue comments. |
 | **Verify join gates before integrate & push** | `pdk gate check` evaluates `verified` `fleet` `<role>:pass` verdicts on the exact commit SHA declared by workflow `gate_<name>` frontmatter (`gate_integrate` at B2-Integrate, `gate_push` before `git push`); exit `0` is required and the opt-in `pdk hook install pre-push` hook enforces the push gate without ever accepting `--allow-asserted` verdicts. |
 | **Record verdicts & memory in the run ledger** | Facts (`pdk verdict record`, `provenance: "verified"` only inside `terminal_id`-anchored spawned panes) stay strictly separate from derived memory (`pdk memory add`); memory never feeds gate evaluation, and verdicts bind to normalized commit SHAs (SHA-1 or SHA-256). |
-| **Commander handoff precondition** | Before sending a re-review to `reviewer` or handing off to `coder`/`coordinator`, confirm the upstream agent settled (`idle`/`done`), its output was read (`herdr agent read`), and the actual on-disk files / `git diff` / commit SHA match what the downstream prompt claims. |
+| **Commander handoff precondition** | Before sending a re-review to `reviewer` or handing off to `coder`/`coordinator`, the Issue `commander` MUST confirm the upstream agent settled (`idle`/`done`), its output was read (`herdr agent read`), and the actual on-disk files / `git diff` / commit SHA match what the downstream prompt claims. |
 | **Role change clears `terminal_id` anchor** | `pdk role set` with a pane-ID target assigning a different role clears the pane's recorded `terminal_id` (run identity is preserved), so the pane fails closed in `pdk context`, `pdk list --run/--workflow`, and `pdk hook run pre-push` until re-spawned — a relabelled pane cannot keep recording `verified` verdicts under the wrong role. (Agent-name targets update only the `ByAgentName` entry and leave a spawned pane's `ByPaneID` anchor untouched.) |
 | **Dedicated tabs for non-coding roles** | Use `herdr tab create` for `planner`, `tech-lead`, `researcher`, `reviewer`, and `coordinator` so panes stay readable until `pdk spawn --target tab` (`v0.3.0`) is implemented. |
 | **Never auto-approve `blocked` prompts** | Surface the visible screen (`herdr agent read --source visible`) to the human and wait for explicit approval. |
-| **Explicit authorization for merge & cleanup** | `coordinator` only runs `gh pr merge` when authorized (using the merge strategy approved by the human); `worktree-lead` only runs `wt remove` when requested. |
+| **Explicit authorization for merge & cleanup** | `coordinator` only runs `gh pr merge` when authorized (using the merge strategy approved by the human); the root `worktree-lead` only runs `wt remove` on WI/Issue worktrees when requested. |
 | **Merge gate: everything settled, 0 unresolved threads** | `coordinator` never merges until ALL CI checks AND all AI bot reviews (e.g., Devin Review, Kilo Code Review) have settled and 0 unresolved review threads remain on the PR — late bot findings must not land after the gate closed. |
 | **Verify bot claims before coding** | `coordinator` (Sonnet) must check bot comments against source code, `openspec/specs/`, and Design Docs to filter false positives before delegating to `coder`. |
 
