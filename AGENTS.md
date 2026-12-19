@@ -25,7 +25,7 @@ Development and operational rules for `harness-paddock` (binaries: `pdk` / `pdkc
   - `approval.go` — `pdk approval record|list`: dedicated cross-repo approval observation stream (`<ledger-root>/approvals/events/`, `schema_version: 2`, `kind: "approval"`, closed enums, strict non-echoing stdin payload parser, deterministic `(ts, event_id)` ordering; isolated from run ledgers)
   - `approval_repo.go` — Opt-in opaque repository correlation (`--repo-context`): `ApprovalRepoCorrelationKey` derives `rc1-<32hex>` via HMAC-SHA256 with a per-ledger-root `0600` secret over the symlink-resolved canonical `git-common-dir` (shared across linked worktrees, no name/path disclosure)
 - `.paddock/roles/` — Repository-local role definitions
-- `.paddock/workflows/` — Repository-local workflow definitions (e.g. `issue-to-pr.md`)
+- `.paddock/workflows/` — Optional repository-local workflow definitions (discovered before the global user directory when present)
 
 ## Guidelines
 

@@ -134,7 +134,7 @@ pdk workflow validate issue-to-pr # validate one workflow
 pdk workflow validate --roles-dir /path/to/roles   # check slot bindings against a custom role dir
 ```
 
-`validate` checks frontmatter syntax, required fields, `default_mode`, slot identifier syntax, that every `slot_<slot>` references a role resolvable from the role sources (`--roles-dir`, else `PADDOCK_ROLES_DIR`, else project `.paddock/roles/` -> global `~/.config/paddock/roles/`), and that every `## for: <slot>` heading names a declared slot and starts at column 0 (otherwise-valid headings indented 1-3 spaces outside fences/HTML comments are rejected with the 1-based body line). The starter workflow `.paddock/workflows/issue-to-pr.md` binds the standard team roles (`planner`, `tech-lead`, `researcher`, `coder`, `reviewer`, `coordinator`), so it validates only where those roles are installed.
+`validate` checks frontmatter syntax, required fields, `default_mode`, slot identifier syntax, that every `slot_<slot>` references a role resolvable from the role sources (`--roles-dir`, else `PADDOCK_ROLES_DIR`, else project `.paddock/roles/` -> global `~/.config/paddock/roles/`), and that every `## for: <slot>` heading names a declared slot and starts at column 0 (otherwise-valid headings indented 1-3 spaces outside fences/HTML comments are rejected with the 1-based body line).
 
 ## Run Identity & Workflow-Aware Spawn
 
