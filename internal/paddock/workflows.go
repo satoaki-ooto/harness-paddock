@@ -224,6 +224,10 @@ func parseWorkflowMarkdown(src, path, scope string) (WorkflowSpec, error) {
 		// non-nil []string{} (JSON "[]", not "null") for ValidateWorkflow.
 		gates[strings.TrimPrefix(key, "gate_")] = append([]string{}, v.list...)
 	}
+	body := strings.Join(lines[end+1:], "\n")
+	if _, _, indented := scanWorkflowBody(body); len(indented) > 0 {
+		return WorkflowSpec{}, fmt.Errorf("parse workflow file %s: body line %d: indented ## for: heading is not allowed; start it at column 0", path, indented[0])
+	}
 	return WorkflowSpec{
 		Name:        str("name"),
 		Scope:       scope,
@@ -232,7 +236,7 @@ func parseWorkflowMarkdown(src, path, scope string) (WorkflowSpec, error) {
 		Version:     str("version"),
 		Slots:       slots,
 		Gates:       gates,
-		Body:        strings.Join(lines[end+1:], "\n"),
+		Body:        body,
 		Path:        path,
 	}, nil
 }
@@ -331,15 +335,31 @@ type workflowSection struct {
 // splitWorkflowBody splits a workflow Markdown body into the shared text before
 // the first top-level `## for: <slot>` heading and one section per such
 // heading (each running until the next `## for:` heading or EOF). Headings
-// inside fenced code blocks (``` or ~~~) are treated as ordinary text.
+// inside fenced code blocks (``` or ~~~) and standalone HTML comment blocks
+// are treated as ordinary text. Use scanWorkflowBody when the 1-3-space
+// indented-heading structural errors are needed.
 func splitWorkflowBody(body string) (string, []workflowSection) {
+	shared, sections, _ := scanWorkflowBody(body)
+	return shared, sections
+}
+
+// scanWorkflowBody splits a workflow Markdown body like splitWorkflowBody and
+// additionally reports the 1-based line numbers of otherwise-valid `## for:`
+// headings indented by 1-3 spaces outside fenced code blocks and HTML comment
+// blocks. Those lines stay ordinary body text when splitting: they are
+// ambiguous between a legal CommonMark top-level heading and list-nested
+// content, so callers fail closed on them instead of inferring container
+// scope.
+func scanWorkflowBody(body string) (string, []workflowSection, []int) {
 	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
 	var shared string
 	var cur []string
 	var sections []workflowSection
+	var indentedForLines []int
 	curSlot := ""
 	seenFor := false
 	var fence string
+	inComment := false
 
 	flush := func() {
 		text := strings.Join(cur, "\n")
@@ -350,11 +370,25 @@ func splitWorkflowBody(body string) (string, []workflowSection) {
 		}
 		cur = nil
 	}
-	for _, line := range lines {
+	for i, line := range lines {
 		if fence != "" {
 			cur = append(cur, line)
 			if fenceClosedBy(line, fence) {
 				fence = ""
+			}
+			continue
+		}
+		if inComment {
+			cur = append(cur, line)
+			if strings.Contains(line, "-->") {
+				inComment = false
+			}
+			continue
+		}
+		if htmlCommentOpens(line) {
+			cur = append(cur, line)
+			if !strings.Contains(line, "-->") {
+				inComment = true
 			}
 			continue
 		}
@@ -370,10 +404,37 @@ func splitWorkflowBody(body string) (string, []workflowSection) {
 			cur = []string{line}
 			continue
 		}
+		if indentedForCandidate(line) {
+			indentedForLines = append(indentedForLines, i+1)
+		}
 		cur = append(cur, line)
 	}
 	flush()
-	return shared, sections
+	return shared, sections, indentedForLines
+}
+
+// htmlCommentOpens reports whether line opens a standalone HTML comment
+// block: `<!--` as the first non-space text after up to 3 leading spaces.
+func htmlCommentOpens(line string) bool {
+	i := skipIndent(line)
+	if i > 3 {
+		return false
+	}
+	return strings.HasPrefix(line[i:], "<!--")
+}
+
+// indentedForCandidate reports whether line looks like a `## for:` slot
+// heading indented by 1-3 leading spaces. Such a line is ambiguous between a
+// legal CommonMark top-level heading and list-nested content, so it is
+// recorded for fail-closed rejection rather than treated as a section
+// boundary.
+func indentedForCandidate(line string) bool {
+	i := skipIndent(line)
+	if i < 1 || i > 3 {
+		return false
+	}
+	_, ok := forSlotHeading(line[i:])
+	return ok
 }
 
 // WorkflowSlotContent returns the role bound to slot plus the workflow body
@@ -448,6 +509,11 @@ func validateWorkflow(wf WorkflowSpec, roleNames map[string]bool) []WorkflowIssu
 			Path:     wf.Path,
 			Message:  fmt.Sprintf(format, args...),
 		})
+	}
+	if _, _, indented := scanWorkflowBody(wf.Body); len(indented) > 0 {
+		for _, line := range indented {
+			add("body line %d: indented ## for: heading is not allowed; start it at column 0", line)
+		}
 	}
 	if wf.Name == "" {
 		add(`missing required field "name"`)
@@ -608,13 +674,12 @@ func fenceClosedBy(line, fence string) bool {
 }
 
 // forSlotHeading extracts the slot name from a top-level `## for: <slot>`
-// heading line, reporting false for any other line.
+// heading line starting at column 0, reporting false for any other line.
 func forSlotHeading(line string) (string, bool) {
-	i := skipIndent(line)
-	if i > 3 || !strings.HasPrefix(line[i:], "##") {
+	if !strings.HasPrefix(line, "##") {
 		return "", false
 	}
-	rest := line[i+2:]
+	rest := line[2:]
 	if rest != "" && rest[0] != ' ' && rest[0] != '\t' {
 		return "", false
 	}

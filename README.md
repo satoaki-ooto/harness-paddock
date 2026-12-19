@@ -120,7 +120,7 @@ Coder-specific guardrails ...
 ```
 
 - **Frontmatter keys**: `name` and `description` are required; `default_mode` is `fleet` or `swarm` (default `fleet`); `version` is optional; `slot_<slot> = "<role>"` binds a slot identifier to an existing role name; `gate_<name> = ["<role>:pass", ...]` declares a named join gate evaluated by `pdk gate check --workflow <name> --gate <name>` (entries must be non-empty, duplicate-free `"<role>:pass"` strings naming existing roles). Slot, gate, and workflow names must match `^[a-z0-9][a-z0-9._-]{0,63}$`.
-- **Body**: the shared section (everything before the first `## for:` heading) plus one section per `## for: <slot>` heading (headings inside fenced code blocks are ignored). `pdk spawn --workflow <name> --slot <slot>` injects the shared section plus only the matching slot section.
+- **Body**: the shared section (everything before the first `## for:` heading) plus one section per `## for: <slot>` heading. Slot boundaries require column 0: headings inside fenced code blocks and standalone HTML comment blocks are ordinary body text kept in their original section, 4-space/tab-indented lines stay ordinary body text, and otherwise-valid `## for:` headings indented 1-3 spaces (e.g. nested in a list item) fail loading and validation with the 1-based body line number rather than silently becoming section boundaries. `pdk spawn --workflow <name> --slot <slot>` injects the shared section plus only the matching slot section.
 - Role TOMLs stay workflow-agnostic — workflows reference roles by name and never modify them.
 
 ```bash
@@ -132,7 +132,7 @@ pdk workflow validate issue-to-pr # validate one workflow
 pdk workflow validate --roles-dir /path/to/roles   # check slot bindings against a custom role dir
 ```
 
-`validate` checks frontmatter syntax, required fields, `default_mode`, slot identifier syntax, that every `slot_<slot>` references a role resolvable from the role sources (`--roles-dir`, else `PADDOCK_ROLES_DIR`, else project `.paddock/roles/` -> global `~/.config/paddock/roles/`), and that every `## for: <slot>` heading names a declared slot. The starter workflow `.paddock/workflows/issue-to-pr.md` binds the standard team roles (`planner`, `tech-lead`, `researcher`, `coder`, `reviewer`, `coordinator`), so it validates only where those roles are installed.
+`validate` checks frontmatter syntax, required fields, `default_mode`, slot identifier syntax, that every `slot_<slot>` references a role resolvable from the role sources (`--roles-dir`, else `PADDOCK_ROLES_DIR`, else project `.paddock/roles/` -> global `~/.config/paddock/roles/`), and that every `## for: <slot>` heading names a declared slot and starts at column 0 (otherwise-valid headings indented 1-3 spaces outside fences/HTML comments are rejected with the 1-based body line). The starter workflow `.paddock/workflows/issue-to-pr.md` binds the standard team roles (`planner`, `tech-lead`, `researcher`, `coder`, `reviewer`, `coordinator`), so it validates only where those roles are installed.
 
 ## Run Identity & Workflow-Aware Spawn
 
