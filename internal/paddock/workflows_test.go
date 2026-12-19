@@ -1,6 +1,7 @@
 package paddock
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -584,6 +585,91 @@ func TestSplitWorkflowBodyHeadings(t *testing.T) {
 				{slot: "", body: "## for: ##\ncontent\n"},
 			},
 		},
+		{
+			name:       "list-nested indented heading stays shared",
+			body:       "- Example\n\n  ## for: ghost\n  Example text.\n\n## for: reviewer\nReviewer guidance.\n",
+			wantShared: "- Example\n\n  ## for: ghost\n  Example text.\n",
+			wantSection: []workflowSection{
+				{slot: "reviewer", body: "## for: reviewer\nReviewer guidance.\n"},
+			},
+		},
+		{
+			name:       "1-3 space indented headings are not sections",
+			body:       "intro\n\n ## for: one\n  ## for: two\n   ## for: three\n",
+			wantShared: "intro\n\n ## for: one\n  ## for: two\n   ## for: three\n",
+		},
+		{
+			name:       "multiline HTML comment headings are not sections",
+			body:       "intro\n\n<!--\n## for: ghost\n  ## for: coder\n-->\n\n## for: reviewer\nReviewer guidance.\n",
+			wantShared: "intro\n\n<!--\n## for: ghost\n  ## for: coder\n-->\n",
+			wantSection: []workflowSection{
+				{slot: "reviewer", body: "## for: reviewer\nReviewer guidance.\n"},
+			},
+		},
+		{
+			name:       "same-line HTML comment does not swallow next heading",
+			body:       "intro\n\n<!-- see docs -->\n## for: reviewer\nReviewer guidance.\n",
+			wantShared: "intro\n\n<!-- see docs -->",
+			wantSection: []workflowSection{
+				{slot: "reviewer", body: "## for: reviewer\nReviewer guidance.\n"},
+			},
+		},
+		{
+			name:       "unclosed HTML comment swallows rest of body",
+			body:       "intro\n\n<!--\n## for: reviewer\nnever a section\n",
+			wantShared: "intro\n\n<!--\n## for: reviewer\nnever a section\n",
+		},
+		{
+			name:       "fence markers inside HTML comment stay comment text",
+			body:       "intro\n\n<!--\n```\n## for: ghost\n```\n-->\n\n## for: reviewer\nReviewer guidance.\n",
+			wantShared: "intro\n\n<!--\n```\n## for: ghost\n```\n-->\n",
+			wantSection: []workflowSection{
+				{slot: "reviewer", body: "## for: reviewer\nReviewer guidance.\n"},
+			},
+		},
+		{
+			name:       "HTML comment markers inside fence stay fence content",
+			body:       "intro\n\n```\n<!--\n## for: ghost\n-->\n```\n\n## for: reviewer\nReviewer guidance.\n",
+			wantShared: "intro\n\n```\n<!--\n## for: ghost\n-->\n```\n",
+			wantSection: []workflowSection{
+				{slot: "reviewer", body: "## for: reviewer\nReviewer guidance.\n"},
+			},
+		},
+		{
+			name:       "four leading spaces before HTML comment does not open a block",
+			body:       "intro\n\n    <!--\n## for: ghost\n-->\n\n## for: reviewer\nReviewer guidance.\n",
+			wantShared: "intro\n\n    <!--",
+			wantSection: []workflowSection{
+				{slot: "ghost", body: "## for: ghost\n-->\n"},
+				{slot: "reviewer", body: "## for: reviewer\nReviewer guidance.\n"},
+			},
+		},
+		{
+			name:       "leading tab before HTML comment does not open a block",
+			body:       "intro\n\n\t<!--\n## for: ghost\n-->\n\n## for: reviewer\nReviewer guidance.\n",
+			wantShared: "intro\n\n\t<!--",
+			wantSection: []workflowSection{
+				{slot: "ghost", body: "## for: ghost\n-->\n"},
+				{slot: "reviewer", body: "## for: reviewer\nReviewer guidance.\n"},
+			},
+		},
+		{
+			name:       "inline text before HTML comment opener does not open a block",
+			body:       "intro\n\ntext <!--\n## for: ghost\n-->\n\n## for: reviewer\nReviewer guidance.\n",
+			wantShared: "intro\n\ntext <!--",
+			wantSection: []workflowSection{
+				{slot: "ghost", body: "## for: ghost\n-->\n"},
+				{slot: "reviewer", body: "## for: reviewer\nReviewer guidance.\n"},
+			},
+		},
+		{
+			name:       "single-line HTML comment closes on the same line",
+			body:       "intro\n\n<!-->\n## for: reviewer\nReviewer guidance.\n",
+			wantShared: "intro\n\n<!-->",
+			wantSection: []workflowSection{
+				{slot: "reviewer", body: "## for: reviewer\nReviewer guidance.\n"},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -600,6 +686,187 @@ func TestSplitWorkflowBodyHeadings(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLoadWorkflowRejectsIndentedForSlotHeading(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		wantLine int
+	}{
+		{
+			name:     "one leading space",
+			body:     "shared\n\n ## for: ghost\nghost bits\n",
+			wantLine: 3,
+		},
+		{
+			name:     "two leading spaces in list item",
+			body:     "- Example\n\n  ## for: ghost\n  Example text.\n",
+			wantLine: 3,
+		},
+		{
+			name:     "three leading spaces",
+			body:     "shared\n\n   ## for: ghost\nghost bits\n",
+			wantLine: 3,
+		},
+		{
+			name:     "first of multiple offenders",
+			body:     "shared\n\n  ## for: ghost\nmore\n\n ## for: other\n",
+			wantLine: 3,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := writeWorkflowFile(t, dir, "wf.md", workflowDoc("name = \"wf\"\ndescription = \"d\"", tt.body))
+			_, err := LoadWorkflowSpecsFromSources([]WorkflowSource{{Dir: dir, Scope: "project"}})
+			if err == nil {
+				t.Fatal("expected load error for indented ## for: heading, got nil")
+			}
+			want := fmt.Sprintf("parse workflow file %s: body line %d: indented ## for: heading is not allowed; start it at column 0", path, tt.wantLine)
+			if err.Error() != want {
+				t.Fatalf("error = %q, want %q", err.Error(), want)
+			}
+		})
+	}
+}
+
+func TestValidateWorkflowRejectsIndentedForSlotHeading(t *testing.T) {
+	roles := []RoleSpec{{Name: "reviewer-role"}}
+	spec := WorkflowSpec{
+		Name:        "sample",
+		Description: "d",
+		DefaultMode: "fleet",
+		Slots:       map[string]string{"reviewer": "reviewer-role"},
+		Body:        "shared\n\n  ## for: ghost\nghost bits\n\n ## for: other\nmore\n",
+		Path:        "/tmp/sample.md",
+	}
+	issues := ValidateWorkflow(spec, roles)
+	want := []string{
+		"body line 3: indented ## for: heading is not allowed; start it at column 0",
+		"body line 6: indented ## for: heading is not allowed; start it at column 0",
+	}
+	if len(issues) != len(want) {
+		t.Fatalf("got %d issues %+v, want %d", len(issues), issues, len(want))
+	}
+	for i, w := range want {
+		if issues[i].Message != w {
+			t.Fatalf("issue %d message = %q, want %q", i, issues[i].Message, w)
+		}
+		if issues[i].Workflow != "sample" || issues[i].Path != "/tmp/sample.md" {
+			t.Fatalf("issue %d missing workflow/path context: %+v", i, issues[i])
+		}
+	}
+	for _, is := range issues {
+		if strings.Contains(is.Message, "undeclared slot") {
+			t.Fatalf("unexpected undeclared-slot diagnosis: %+v", is)
+		}
+	}
+}
+
+func TestValidateWorkflowAcceptsHeadingBoundaries(t *testing.T) {
+	roles := []RoleSpec{{Name: "reviewer-role"}}
+	tests := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "column 0 heading is a real section",
+			body: "shared\n\n## for: reviewer\nreviewer bits\n",
+		},
+		{
+			name: "four-space indented code block stays body text",
+			body: "intro\n\n    ## for: reviewer\ncode block\n",
+		},
+		{
+			name: "tab indented line stays body text",
+			body: "intro\n\n\t## for: ghost\ncode block\n",
+		},
+		{
+			name: "indented heading inside backtick fence",
+			body: "intro\n\n```\n  ## for: ghost\n```\n",
+		},
+		{
+			name: "indented heading inside tilde fence",
+			body: "intro\n\n~~~\n   ## for: ghost\n~~~\n",
+		},
+		{
+			name: "headings inside HTML comment",
+			body: "intro\n\n<!--\n## for: ghost\n  ## for: ghost\n-->\n",
+		},
+		{
+			name: "one leading space before HTML comment opens an opaque block",
+			body: "intro\n\n <!--\n## for: ghost\n-->\n",
+		},
+		{
+			name: "two leading spaces before HTML comment opens an opaque block",
+			body: "intro\n\n  <!--\n## for: ghost\n-->\n",
+		},
+		{
+			name: "three leading spaces before HTML comment opens an opaque block",
+			body: "intro\n\n   <!--\n## for: ghost\n-->\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := WorkflowSpec{
+				Name:        "sample",
+				Description: "d",
+				DefaultMode: "fleet",
+				Slots:       map[string]string{"reviewer": "reviewer-role"},
+				Body:        tt.body,
+				Path:        "/tmp/sample.md",
+			}
+			if issues := ValidateWorkflow(spec, roles); len(issues) != 0 {
+				t.Fatalf("expected no issues, got: %+v", issues)
+			}
+		})
+	}
+}
+
+func TestWorkflowSlotContentHTMLComment(t *testing.T) {
+	body := "# Sample\n\n" +
+		"Shared guidance.\n\n" +
+		"## for: reviewer\n" +
+		"Reviewer guidance.\n\n" +
+		"<!--\n" +
+		"## for: coder\n" +
+		"-->\n" +
+		"Review the diff.\n\n" +
+		"## for: coder\n" +
+		"Coder guidance.\n"
+	spec := WorkflowSpec{
+		Name:  "sample",
+		Slots: map[string]string{"reviewer": "reviewer-role", "coder": "coder-role"},
+		Body:  body,
+		Path:  "/tmp/sample.md",
+	}
+
+	role, reviewerContent, err := WorkflowSlotContent(spec, "reviewer")
+	if err != nil {
+		t.Fatalf("WorkflowSlotContent(reviewer) failed: %v", err)
+	}
+	if role != "reviewer-role" {
+		t.Fatalf("role = %q, want reviewer-role", role)
+	}
+	for _, want := range []string{"<!--", "## for: coder", "Review the diff."} {
+		if !strings.Contains(reviewerContent, want) {
+			t.Fatalf("reviewer content missing %q:\n%s", want, reviewerContent)
+		}
+	}
+
+	_, coderContent, err := WorkflowSlotContent(spec, "coder")
+	if err != nil {
+		t.Fatalf("WorkflowSlotContent(coder) failed: %v", err)
+	}
+	if !strings.Contains(coderContent, "Coder guidance.") {
+		t.Fatalf("coder content missing real section:\n%s", coderContent)
+	}
+	for _, notWant := range []string{"<!--", "Review the diff."} {
+		if strings.Contains(coderContent, notWant) {
+			t.Fatalf("coder content should not contain %q:\n%s", notWant, coderContent)
+		}
 	}
 }
 
