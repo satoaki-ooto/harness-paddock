@@ -635,6 +635,41 @@ func TestSplitWorkflowBodyHeadings(t *testing.T) {
 				{slot: "reviewer", body: "## for: reviewer\nReviewer guidance.\n"},
 			},
 		},
+		{
+			name:       "four leading spaces before HTML comment does not open a block",
+			body:       "intro\n\n    <!--\n## for: ghost\n-->\n\n## for: reviewer\nReviewer guidance.\n",
+			wantShared: "intro\n\n    <!--",
+			wantSection: []workflowSection{
+				{slot: "ghost", body: "## for: ghost\n-->\n"},
+				{slot: "reviewer", body: "## for: reviewer\nReviewer guidance.\n"},
+			},
+		},
+		{
+			name:       "leading tab before HTML comment does not open a block",
+			body:       "intro\n\n\t<!--\n## for: ghost\n-->\n\n## for: reviewer\nReviewer guidance.\n",
+			wantShared: "intro\n\n\t<!--",
+			wantSection: []workflowSection{
+				{slot: "ghost", body: "## for: ghost\n-->\n"},
+				{slot: "reviewer", body: "## for: reviewer\nReviewer guidance.\n"},
+			},
+		},
+		{
+			name:       "inline text before HTML comment opener does not open a block",
+			body:       "intro\n\ntext <!--\n## for: ghost\n-->\n\n## for: reviewer\nReviewer guidance.\n",
+			wantShared: "intro\n\ntext <!--",
+			wantSection: []workflowSection{
+				{slot: "ghost", body: "## for: ghost\n-->\n"},
+				{slot: "reviewer", body: "## for: reviewer\nReviewer guidance.\n"},
+			},
+		},
+		{
+			name:       "single-line HTML comment closes on the same line",
+			body:       "intro\n\n<!-->\n## for: reviewer\nReviewer guidance.\n",
+			wantShared: "intro\n\n<!-->",
+			wantSection: []workflowSection{
+				{slot: "reviewer", body: "## for: reviewer\nReviewer guidance.\n"},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -746,7 +781,7 @@ func TestValidateWorkflowAcceptsHeadingBoundaries(t *testing.T) {
 		},
 		{
 			name: "tab indented line stays body text",
-			body: "intro\n\n\t## for: reviewer\ncode block\n",
+			body: "intro\n\n\t## for: ghost\ncode block\n",
 		},
 		{
 			name: "indented heading inside backtick fence",
@@ -759,6 +794,18 @@ func TestValidateWorkflowAcceptsHeadingBoundaries(t *testing.T) {
 		{
 			name: "headings inside HTML comment",
 			body: "intro\n\n<!--\n## for: ghost\n  ## for: ghost\n-->\n",
+		},
+		{
+			name: "one leading space before HTML comment opens an opaque block",
+			body: "intro\n\n <!--\n## for: ghost\n-->\n",
+		},
+		{
+			name: "two leading spaces before HTML comment opens an opaque block",
+			body: "intro\n\n  <!--\n## for: ghost\n-->\n",
+		},
+		{
+			name: "three leading spaces before HTML comment opens an opaque block",
+			body: "intro\n\n   <!--\n## for: ghost\n-->\n",
 		},
 	}
 	for _, tt := range tests {
