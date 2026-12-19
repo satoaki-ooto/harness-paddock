@@ -273,22 +273,25 @@ Context: inside a scratch Git checkout with an active run (`run-walkthrough-1`, 
 
 ```bash
 # Isolate the simulated walkthrough in a throwaway ledger root so the
-# fictional records never touch the real approval/Memory ledger
+# fictional records never touch the real approval/Memory ledger. The
+# ${LEDGER_DIR:?} guard on each --ledger-dir fails closed in the shell when
+# LEDGER_DIR is unset or empty, so copying a single command cannot silently
+# fall back to the real ledger.
 LEDGER_DIR="$(mktemp -d)"
 
-pdk approval record --repo-context --ledger-dir "$LEDGER_DIR" --json < approval-1.json
+pdk approval record --repo-context --ledger-dir "${LEDGER_DIR:?set LEDGER_DIR to an isolated temp dir}" --json < approval-1.json
 # stdout: ApprovalEvent JSON — capture its event_id field (e.g., "apv-...")
 
 # Optional: link a non-sensitive run Memory note to the event
 pdk memory add --run run-walkthrough-1 --type decision \
   --body "Human chose broader session approval than once recommendation; review git prefix rules in retrospective." \
-  --ref <event_id> --ledger-dir "$LEDGER_DIR" --json
+  --ref <event_id> --ledger-dir "${LEDGER_DIR:?set LEDGER_DIR to an isolated temp dir}" --json
 
 # External reader inspects the observation
-pdk approval list --ledger-dir "$LEDGER_DIR" --json
+pdk approval list --ledger-dir "${LEDGER_DIR:?set LEDGER_DIR to an isolated temp dir}" --json
 ```
 
-An external reader identifies a comparable disagreement — `recommendation: "once"` vs `choice: "session"` with `choice_source: "human_report"` — while `effective_scope` remains `{"duration":"unknown","match":"unknown","target":"unknown"}`, so no effective permission is assumed. `pdk memory list --run run-walkthrough-1 --ledger-dir "$LEDGER_DIR" --json` returns the note with `refs` containing `<event_id>`.
+An external reader identifies a comparable disagreement — `recommendation: "once"` vs `choice: "session"` with `choice_source: "human_report"` — while `effective_scope` remains `{"duration":"unknown","match":"unknown","target":"unknown"}`, so no effective permission is assumed. `pdk memory list --run run-walkthrough-1 --ledger-dir "${LEDGER_DIR:?set LEDGER_DIR to an isolated temp dir}" --json` returns the note with `refs` containing `<event_id>`.
 
 ### Reference walkthrough 2 — simulated workspace trust prompt (out-of-run, unknown outcome)
 
@@ -313,9 +316,10 @@ Context: a non-Git directory with `HERDR_ENV` unset — no `--repo-context`, no 
 ```
 
 ```bash
-# Reuses the throwaway ledger root from Walkthrough 1
-pdk approval record --ledger-dir "$LEDGER_DIR" --json < approval-2.json
-pdk approval list --ledger-dir "$LEDGER_DIR" --json   # same ledger root: two records total
+# Reuses the same LEDGER_DIR as Walkthrough 1 and fails closed in the shell
+# if LEDGER_DIR is unset or empty
+pdk approval record --ledger-dir "${LEDGER_DIR:?set LEDGER_DIR to an isolated temp dir}" --json < approval-2.json
+pdk approval list --ledger-dir "${LEDGER_DIR:?set LEDGER_DIR to an isolated temp dir}" --json   # same ledger root: two records total
 ```
 
 An external reader separates the unknown outcome (`choice: "unknown"`, `choice_source: "unknown"`, `effective_scope.duration: "unknown"`, `effective_scope.target: "worktree"`) from the known disagreement recorded in Walkthrough 1 — one record per interaction and no follow-up questions in either walkthrough.

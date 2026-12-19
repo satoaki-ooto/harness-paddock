@@ -413,21 +413,22 @@ func TestApprovalWalkthroughEndToEnd(t *testing.T) {
 	}
 
 	rejectedPayloads := []struct {
-		name    string
-		payload string
+		name       string
+		payload    string
+		wantStderr string
 	}{
 		{"unsupported top-level field", approvalCLITestPayload(t, func(m map[string]any) {
 			m["command"] = canaries[0]
-		})},
+		}), `unsupported field in top-level object`},
 		{"out-of-enum operation", approvalCLITestPayload(t, func(m map[string]any) {
 			m["operation"] = canaries[1]
-		})},
+		}), `field "operation" must be one of`},
 		{"out-of-enum offered choice", approvalCLITestPayload(t, func(m map[string]any) {
 			m["offered"] = []any{map[string]any{"choice": canaries[2]}}
-		})},
+		}), `field "offered[0].choice" must be one of`},
 		{"subject identifier pattern", approvalCLITestPayload(t, func(m map[string]any) {
 			m["subject"] = map[string]any{"run_id": canaries[3]}
-		})},
+		}), `field "subject.run_id" must match`},
 	}
 	for _, rej := range rejectedPayloads {
 		code, stdout, stderr := recordApproval(rej.payload, "record", "--ledger-dir", ledgerDir)
@@ -439,6 +440,9 @@ func TestApprovalWalkthroughEndToEnd(t *testing.T) {
 		}
 		if stderr == "" {
 			t.Fatalf("%s: expected non-empty stderr on rejection", rej.name)
+		}
+		if !strings.Contains(stderr, rej.wantStderr) {
+			t.Fatalf("%s: stderr missing expected diagnostic %q:\n%s", rej.name, rej.wantStderr, stderr)
 		}
 		for _, canary := range canaries {
 			if strings.Contains(stdout, canary) || strings.Contains(stderr, canary) {
