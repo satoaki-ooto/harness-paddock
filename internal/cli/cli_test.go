@@ -311,6 +311,19 @@ func TestIssue33ListRejectsExplicitlyEmptyFilters(t *testing.T) {
 	}
 }
 
+func TestRunHelp(t *testing.T) {
+	for _, args := range [][]string{nil, {"-h"}, {"--help"}} {
+		var stdout, stderr bytes.Buffer
+		code := Run("pdk", args, &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("pdk %v exit code = %d, want 0\nstderr:\n%s", args, code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "approval  Record and list approval observations (record, list)") {
+			t.Fatalf("pdk %v usage missing approval line:\n%s", args, stdout.String())
+		}
+	}
+}
+
 func TestIssue33ListWithoutRunWorkflowFiltersReturnsAllPanes(t *testing.T) {
 	installFakeHerdr(t, listRunSnapshotJSON)
 	stateFile := writeListRunState(t)
