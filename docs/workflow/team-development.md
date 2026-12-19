@@ -143,7 +143,7 @@ flowchart TD
     FixCoder --> ReRev["MANDATORY GATE: reviewer (read-only) — Re-review fix commit (PASS)"]
     ReRev -- "FAIL" --> FixCoder
     ReRev -- "PASS" --> FFMerge["worktree-lead (Commander, in PR-branch worktree): git merge --ff-only <fix-sha> (fast-forward PR branch to reviewed SHA)"]
-    FFMerge -- "ff impossible" --> FixCoder
+    FFMerge -- "ff impossible: rebase onto current PR-branch HEAD" --> FixCoder
     FFMerge --> CoordPush["coordinator: pdk gate check --run <run_id> --sha <new-HEAD> --workflow issue-to-pr --gate push (exit 0) -> git push & re-watch CI/bots"]
     CoordPush --> BotCheck
 
