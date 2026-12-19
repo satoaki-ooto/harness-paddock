@@ -22,7 +22,7 @@ Informal backlog and future direction for `harness-paddock` (`pdk` / `pdkctl`). 
   - Stage 3: Issue #24 (Merged in PR #32)
   - Stage 4: Issue #25 (Merged in PR #31)
   - Stage 5: Issue #26 (Merged in PR #34)
-- **Shared Event Ledger, Join Gates & Project Memory (Phase 2a)**: Append-only event ledger under XDG state (`<repo-key>/runs/<run_id>/events/`, one file per event with atomic rename, avoiding concurrent read-modify-write contention on `state.json` during parallel spawns) with canonical `git-common-dir` `<repo-key>` normalization across normal repos, linked worktrees, and bare repos; strict separation of **facts** (`kind: "verdict"` with two distinct provenance paths — `provenance: "verified"` via `ResolvePaneContext`/`pdk context` under `HERDR_ENV=1`, where untracked or stale Herdr panes fail closed rather than falling back, vs `provenance: "asserted"` only when `HERDR_ENV != 1` outside Herdr, requiring explicit `--run`/`--role`; `SetRole` `terminal_id` anchor-clearing on role change, normalized SHA-1/SHA-256 commit SHA binding, `origin_mode`) from **derived memory** (`kind: "memory"`: `decision`, `nit`, `handoff` via `pdk memory add|list`); deterministic Join Gate evaluator (`pdk gate check`, exit codes `0`/`3`/`1`/`2`, flat workflow `gate_<name>` frontmatter declarations, `--require`/`--allow-asserted` precedence, stable read-only contract `LoadRunEvents`/`EvaluateGate` for Phase 2b) and opt-in `git pre-push` hook (`pdk hook install|uninstall|status|run`); starter workflow `gate_integrate`/`gate_push` declarations, docs/skill sync, and live `HERDR_ENV=1` E2E verification.
+- **Shared Event Ledger, Join Gates & Project Memory (Phase 2a)**: Append-only event ledger under XDG state (`<repo-key>/runs/<run_id>/events/`, one file per event with atomic rename, avoiding concurrent read-modify-write contention on `state.json` during parallel spawns) with canonical `git-common-dir` `<repo-key>` normalization across normal repos, linked worktrees, and bare repos; strict separation of **facts** (`kind: "verdict"` with two distinct provenance paths — `provenance: "verified"` via `ResolvePaneContext`/`pdk context` under `HERDR_ENV=1`, where untracked or stale Herdr panes fail closed rather than falling back, vs `provenance: "asserted"` only when `HERDR_ENV != 1` outside Herdr, requiring explicit `--run`/`--role`; `SetRole` `terminal_id` anchor-clearing on role change, normalized SHA-1/SHA-256 commit SHA binding, `origin_mode`) from **derived memory** (`kind: "memory"`: `decision`, `nit`, `handoff` via `pdk memory add|list`); deterministic Join Gate evaluator (`pdk gate check`, exit codes `0`/`3`/`1`/`2`, flat workflow `gate_<name>` frontmatter declarations, `--require`/`--allow-asserted` precedence, stable read-only contract `LoadRunEvents`/`EvaluateGate` for downstream consumers) and opt-in `git pre-push` hook (`pdk hook install|uninstall|status|run`); starter workflow `gate_integrate`/`gate_push` declarations, docs/skill sync, and live `HERDR_ENV=1` E2E verification.
   - Design Doc: [docs/design/2026-12-13-shared-ledger-and-join-gates.md](design/2026-12-13-shared-ledger-and-join-gates.md) (PR #35)
   - Stage 1: Issue #36 (Merged in PR #41)
   - Stage 2: Issue #37 (Merged in PR #43)
@@ -40,7 +40,7 @@ Rather than building a monolithic workflow execution engine inside `paddock`, up
 Upper:   Workflow Definitions (Role-in-Workflow binding, mode: fleet/swarm, gate declarations)
          Launch Layouts (Declarative tab/pane topology, decoupled from workflow semantics)
          --------------------------------------------------------------------------------
-Pillar 4 Capability Contract & External Guardrail Evaluator (thin CLI hooks -> pdk guard + git/OS enforcement)
+Pillar 4 Approval history (structured observations across repositories and runs)
 Pillar 3 Shared Event Ledger & Join Gates (verdict + commit SHA + project decision/nit memory)
 Pillar 2 Report & Communication Protocol (structured agent reporting, pull-based inbox, exception monitoring)
 Pillar 1 Run / Work Item / Attempt Identity & Lineage (common correlation key, optional external ticket ref, parent_run)
@@ -54,10 +54,10 @@ Base:    pdk spawn / worktree (wt) / Role TOML / placement primitives (existing)
 
 ## Active Design & Phased Foundation
 
-### Phase 2b: Capability Contract & External Guardrail Evaluator (Planned)
-- **Pillar 4 — Capability Contract & External Guardrail Evaluator** *(evolves former Candidate #3)*:
-  - Per-kind capability table (auto-prompt support, hook support, read-only enforceability, sandbox compatibility) checked against role/slot requirements at `pdk spawn`.
-  - Thin CLI-specific hook adapters that forward normalized actions to a single deterministic evaluator in `paddock` (`pdk guard`, using lightweight local `$HERDR_PANE_ID` + `state.json` reads for high-frequency hooks and consuming Phase 2a's read-only gate contract), paired with resource-side enforcement (`git hooks`, worktree isolation, OS sandboxing such as `nono`).
+### Phase 2b: Approval History (Proposed)
+
+- [Approval History design](design/2026-12-19-approval-history.md) revises Pillar 4 after dogfooding. Record one structured observation after an approval interaction, even outside a repository or run. Keep the recommendation, human choice and observed permission scope distinct.
+- Let agents use the history to improve future decisions and harness settings. Phase 2b covers recording, retrieval and workflow guidance. It defers approval mediation and conditional automation. The earlier capability table, `pdk guard` evaluator and hook or sandbox integrations remain uncommitted ideas.
 
 ### Phase 3: Report Protocol, Monitoring & Swarm Sub-Runs (Planned)
 - **Pillar 2 — Report Protocol & Exception Monitoring** *(evolves former Candidate #4 `paddock-check`)*:
