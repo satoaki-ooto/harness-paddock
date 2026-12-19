@@ -102,21 +102,6 @@ func approvalWalkthroughContains(ss []string, want string) bool {
 	return false
 }
 
-// approvalWalkthroughOfferedHas reports whether the decoded offered list
-// contains the (choice, match) option.
-func approvalWalkthroughOfferedHas(offered []any, choice, match string) bool {
-	for _, o := range offered {
-		opt, ok := o.(map[string]any)
-		if !ok {
-			continue
-		}
-		if opt["choice"] == choice && opt["match"] == match {
-			return true
-		}
-	}
-	return false
-}
-
 // TestApprovalWalkthroughEndToEnd replays both Phase 2b reference
 // walkthroughs against one isolated ledger root and verifies the external
 // reader contract: one record per interaction, a cleanly partitioned known
@@ -176,9 +161,9 @@ func TestApprovalWalkthroughEndToEnd(t *testing.T) {
 		t.Fatalf("walkthrough 1 record exit = %d, stderr:\n%s", code, stderr)
 	}
 	event1 := approvalCLITestDecodeEvent(t, stdout)
-	eventID, _ := event1["event_id"].(string)
-	if !approvalCLITestEventIDRe.MatchString(eventID) {
-		t.Fatalf("event_id %q does not match %s", eventID, approvalCLITestEventIDRe)
+	w1EventID, _ := event1["event_id"].(string)
+	if !approvalCLITestEventIDRe.MatchString(w1EventID) {
+		t.Fatalf("event_id %q does not match %s", w1EventID, approvalCLITestEventIDRe)
 	}
 	if repoKey, _ := event1["repository"].(string); !approvalCLITestRepoKeyRe.MatchString(repoKey) {
 		t.Fatalf("repository %q does not match %s", repoKey, approvalCLITestRepoKeyRe)
@@ -189,14 +174,14 @@ func TestApprovalWalkthroughEndToEnd(t *testing.T) {
 	memoryBody := "Human chose broader session approval than once recommendation; review git prefix rules in retrospective."
 	code, stdout, stderr = memoryCmd("add",
 		"--type", "decision", "--body", memoryBody,
-		"--ref", eventID, "--run", runID,
+		"--ref", w1EventID, "--run", runID,
 		"--ledger-dir", ledgerDir, "--json")
 	if code != 0 {
 		t.Fatalf("memory add exit = %d, stderr:\n%s", code, stderr)
 	}
 	addRefs := approvalWalkthroughStringSlice(t, memoryDecodeEvent(t, stdout)["refs"])
-	if !approvalWalkthroughContains(addRefs, eventID) {
-		t.Fatalf("memory add refs = %v, want event_id %s", addRefs, eventID)
+	if !approvalWalkthroughContains(addRefs, w1EventID) {
+		t.Fatalf("memory add refs = %v, want event_id %s", addRefs, w1EventID)
 	}
 
 	// `pdk memory list --run <run_id> --json` returns the note with refs
@@ -222,8 +207,8 @@ func TestApprovalWalkthroughEndToEnd(t *testing.T) {
 		}
 	}
 	memRefs := approvalWalkthroughStringSlice(t, memEv["refs"])
-	if !approvalWalkthroughContains(memRefs, eventID) {
-		t.Fatalf("memory list refs = %v, want event_id %s", memRefs, eventID)
+	if !approvalWalkthroughContains(memRefs, w1EventID) {
+		t.Fatalf("memory list refs = %v, want event_id %s", memRefs, w1EventID)
 	}
 
 	// The note persisted under <ledger-root>/<repo-key>/runs/<run_id>/.
@@ -256,6 +241,10 @@ func TestApprovalWalkthroughEndToEnd(t *testing.T) {
 		t.Fatalf("walkthrough 2 record exit = %d, stderr:\n%s", code, stderr)
 	}
 	trust := approvalCLITestDecodeEvent(t, stdout)
+	w2EventID, _ := trust["event_id"].(string)
+	if !approvalCLITestEventIDRe.MatchString(w2EventID) {
+		t.Fatalf("event_id %q does not match %s", w2EventID, approvalCLITestEventIDRe)
+	}
 	if v, ok := trust["offered"]; !ok || v != nil {
 		t.Fatalf("walkthrough 2 offered = %v (key present=%v), want null", v, ok)
 	}
@@ -284,6 +273,17 @@ func TestApprovalWalkthroughEndToEnd(t *testing.T) {
 	if requestKindCounts["command"] != 1 || requestKindCounts["workspace_trust"] != 1 {
 		t.Fatalf("request_kind counts = %v, want command=1 workspace_trust=1", requestKindCounts)
 	}
+	if w1EventID == w2EventID {
+		t.Fatalf("walkthrough event_ids are not distinct: %q", w1EventID)
+	}
+	listedIDs := map[string]bool{}
+	for _, ev := range events {
+		id, _ := ev["event_id"].(string)
+		listedIDs[id] = true
+	}
+	if len(listedIDs) != 2 || !listedIDs[w1EventID] || !listedIDs[w2EventID] {
+		t.Fatalf("listed event_ids = %v, want exactly {%s, %s}", listedIDs, w1EventID, w2EventID)
+	}
 
 	// Partition comparable known outcomes from unknown outcomes using only
 	// the recorded fields — the unknown outcome needed no follow-up.
@@ -309,6 +309,9 @@ func TestApprovalWalkthroughEndToEnd(t *testing.T) {
 	// reader sees the disagreement without assuming which permission took
 	// effect.
 	gitEvent := known[0]
+	if gitEvent["event_id"] != w1EventID {
+		t.Fatalf("walkthrough 1 listed event_id = %v, want record event_id %s", gitEvent["event_id"], w1EventID)
+	}
 	for k, want := range map[string]any{
 		"harness":        "agy",
 		"request_kind":   "command",
@@ -341,13 +344,26 @@ func TestApprovalWalkthroughEndToEnd(t *testing.T) {
 	if !ok || len(offered) != 4 {
 		t.Fatalf("walkthrough 1 offered = %v, want 4 options", gitEvent["offered"])
 	}
-	if !approvalWalkthroughOfferedHas(offered, "session", "prefix") {
-		t.Fatalf("walkthrough 1 offered missing session/prefix option: %v", offered)
+	wantOffered := []struct{ choice, match string }{
+		{"once", ""},
+		{"session", "prefix"},
+		{"persistent", "prefix"},
+		{"deny", ""},
+	}
+	for i, w := range wantOffered {
+		choice, match := approvalCLITestOfferedOption(t, offered[i])
+		if choice != w.choice || match != w.match {
+			t.Fatalf("walkthrough 1 offered[%d] = (%q, %q), want (%q, %q); full=%v",
+				i, choice, match, w.choice, w.match, offered)
+		}
 	}
 
 	// The single unknown record preserves choice/choice_source "unknown"
 	// and a partially known scope (target worktree) with offered null.
 	trustEvent := unknownOutcome[0]
+	if trustEvent["event_id"] != w2EventID {
+		t.Fatalf("walkthrough 2 listed event_id = %v, want record event_id %s", trustEvent["event_id"], w2EventID)
+	}
 	for k, want := range map[string]any{
 		"harness":        "agy",
 		"request_kind":   "workspace_trust",
@@ -378,60 +394,83 @@ func TestApprovalWalkthroughEndToEnd(t *testing.T) {
 		}
 	}
 
-	// Recording failure surfacing: a payload smuggling a raw "command"
-	// field is rejected before any I/O — exit 2, no appended event, the two
-	// walkthrough records stay intact, and the rejected canary is never
-	// echoed.
-	beforeIDs := map[string]bool{}
-	for _, ev := range events {
-		if id, _ := ev["event_id"].(string); id != "" {
-			beforeIDs[id] = true
-		}
-	}
+	// Recording failure surfacing: every simulated raw prompt string is
+	// smuggled through a rejected payload — an unsupported top-level field,
+	// an out-of-enum scalar, an out-of-enum offered option, and a subject
+	// identifier that fails the identifier pattern — so each canary enters
+	// CLI/payload processing. Every submission exits 2 before any I/O: no
+	// appended event, the two walkthrough records stay intact, stderr
+	// visibly reports the schema-constant failure, and the rejected canary
+	// is never echoed.
 	filesBefore := len(approvalCLITestEventFiles(t, ledgerDir))
 
-	badPayload := approvalCLITestPayload(t, func(m map[string]any) {
-		m["command"] = canaries[0]
-	})
-	code, stdout, stderr = recordApproval(badPayload, "record", "--ledger-dir", ledgerDir)
-	if code != 2 {
-		t.Fatalf("invalid record exit = %d, want 2\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
-	}
-	if stdout != "" {
-		t.Fatalf("expected empty stdout on rejection, got:\n%s", stdout)
-	}
-	for _, canary := range canaries {
-		if strings.Contains(stdout, canary) || strings.Contains(stderr, canary) {
-			t.Fatalf("rejected record echoed canary %q:\nstdout:\n%s\nstderr:\n%s", canary, stdout, stderr)
-		}
-	}
-	if after := len(approvalCLITestEventFiles(t, ledgerDir)); after != filesBefore {
-		t.Fatalf("event files = %d after rejection, want %d (no append)", after, filesBefore)
+	// Snapshot the full list --json output before the rejections so the
+	// post-rejection read can be compared byte-for-byte.
+	code, preRejectJSON, stderr := recordApproval("",
+		"list", "--ledger-dir", ledgerDir, "--json")
+	if code != 0 {
+		t.Fatalf("pre-rejection list exit = %d, stderr:\n%s", code, stderr)
 	}
 
-	code, stdout, stderr = recordApproval("",
+	rejectedPayloads := []struct {
+		name    string
+		payload string
+	}{
+		{"unsupported top-level field", approvalCLITestPayload(t, func(m map[string]any) {
+			m["command"] = canaries[0]
+		})},
+		{"out-of-enum operation", approvalCLITestPayload(t, func(m map[string]any) {
+			m["operation"] = canaries[1]
+		})},
+		{"out-of-enum offered choice", approvalCLITestPayload(t, func(m map[string]any) {
+			m["offered"] = []any{map[string]any{"choice": canaries[2]}}
+		})},
+		{"subject identifier pattern", approvalCLITestPayload(t, func(m map[string]any) {
+			m["subject"] = map[string]any{"run_id": canaries[3]}
+		})},
+	}
+	for _, rej := range rejectedPayloads {
+		code, stdout, stderr := recordApproval(rej.payload, "record", "--ledger-dir", ledgerDir)
+		if code != 2 {
+			t.Fatalf("%s: record exit = %d, want 2\nstdout:\n%s\nstderr:\n%s", rej.name, code, stdout, stderr)
+		}
+		if stdout != "" {
+			t.Fatalf("%s: expected empty stdout on rejection, got:\n%s", rej.name, stdout)
+		}
+		if stderr == "" {
+			t.Fatalf("%s: expected non-empty stderr on rejection", rej.name)
+		}
+		for _, canary := range canaries {
+			if strings.Contains(stdout, canary) || strings.Contains(stderr, canary) {
+				t.Fatalf("%s: rejected record echoed canary %q:\nstdout:\n%s\nstderr:\n%s", rej.name, canary, stdout, stderr)
+			}
+		}
+		if after := len(approvalCLITestEventFiles(t, ledgerDir)); after != filesBefore {
+			t.Fatalf("%s: event files = %d after rejection, want %d (no append)", rej.name, after, filesBefore)
+		}
+	}
+
+	code, postRejectJSON, stderr := recordApproval("",
 		"list", "--ledger-dir", ledgerDir, "--json")
 	if code != 0 {
 		t.Fatalf("post-rejection list exit = %d, stderr:\n%s", code, stderr)
 	}
-	afterEvents := approvalCLITestDecodeEvents(t, stdout)
-	if len(afterEvents) != len(events) {
-		t.Fatalf("post-rejection list got %d records, want %d", len(afterEvents), len(events))
-	}
-	for _, ev := range afterEvents {
-		id, _ := ev["event_id"].(string)
-		if !beforeIDs[id] {
-			t.Fatalf("post-rejection list contains unexpected event_id %q", id)
-		}
+	if postRejectJSON != preRejectJSON {
+		t.Fatalf("post-rejection list --json differs from pre-rejection snapshot:\nbefore:\n%s\nafter:\n%s", preRejectJSON, postRejectJSON)
 	}
 
 	// Sensitive-content exclusion: no simulated raw prompt string may appear
-	// in any CLI argument slice, any valid payload stdin, any persisted file
-	// under the ledger root, or any JSON output the CLI produced. The
-	// rejected badPayload is deliberately absent from the stdin scan — its
-	// canary is rejected input, asserted above to leave no trace.
+	// in any CLI argument slice (including the space-joined form, which
+	// catches a canary split across argv elements), any valid payload stdin,
+	// any persisted file under the ledger root, or any JSON output the CLI
+	// produced. The rejected payloads are deliberately absent from the
+	// stdin scan — their canaries are rejected input, asserted above to
+	// leave no trace.
 	for i, args := range argv {
-		approvalWalkthroughScanStrings(t, canaries, fmt.Sprintf("argv slice %d (%s)", i, strings.Join(args, " ")), args...)
+		joined := strings.Join(args, " ")
+		approvalWalkthroughScanStrings(t, canaries,
+			fmt.Sprintf("argv slice %d (%s)", i, joined),
+			append([]string{joined}, args...)...)
 	}
 	approvalWalkthroughScanStrings(t, canaries, "cli stdout", stdoutTexts...)
 	approvalWalkthroughScanStrings(t, canaries, "payload stdin", payloadGit, payloadTrust)

@@ -232,7 +232,7 @@ Phase 2b ([Approval History design](../design/2026-12-19-approval-history.md); S
 
 1. **Present and wait**: when a harness approval prompt becomes visible in Herdr (`herdr agent read --source visible`), surface the options and any recommendation to the human and wait. The human answers the prompt directly; the observer never sends approval keys, never auto-approves `blocked` prompts, and never treats a past decision as authorization for a new request.
 2. **Capture what is known**: record `choice` + `choice_source` (`observed` or `human_report`) when the choice is visible or the human explicitly reports it. When only resumed work is visible, leave `choice`, `choice_source`, and every unconfirmed `effective_scope` dimension as `"unknown"` — never ask follow-up questions just to complete a record, and never assume effective permission from an offered option or a confirmed choice alone.
-3. **Record once**: after the interaction, submit exactly one payload with `pdk approval record [--repo-context] --json < payload.json`. Every field uses the closed enumerations; `offered` is required and keeps three states distinct — `null` (prompt missed or only partially seen), `[]` (confirmed the prompt displayed no options), or a nonempty canonically ordered array of options with per-option `match`. In-run observations may add explicit `subject` (`run_id`, `role`) and opt in to `--repo-context` for an opaque repository correlation key; out-of-run observations omit both.
+3. **Record once**: after the interaction, submit exactly one payload with `pdk approval record [--repo-context] --json < payload.json`. The scalar fields `kind`, `harness`, `request_kind`, `operation`, `recommendation`, `choice`, and `choice_source` use closed enumerations — as do each `offered` option's `choice`/`match` and the `effective_scope` dimensions (`duration`, `match`, `target`) — while optional `subject` is a structured object whose `run_id`/`role` identifiers are regex-validated rather than enum-checked. `offered` is required and keeps three states distinct — `null` (prompt missed or only partially seen), `[]` (confirmed the prompt displayed no options), or a nonempty canonically ordered array of options with per-option `match`. In-run observations may add explicit `subject` (`run_id`, `role`) and opt in to `--repo-context` for an opaque repository correlation key; out-of-run observations omit both.
 4. **Optional Memory link**: when a run exists, an observer may add a non-sensitive note — `pdk memory add --run <run_id> --type decision|nit|handoff --body "..." --ref <event_id>` — so the note's `refs` point at the approval `event_id` (`apv-<unixnano>-<16hex>`). Memory remains optional, keeps its existing validation rules, and never feeds gates.
 5. **Surface failures, never retry blindly**: a rejected payload exits `2` (validation — nothing is written and rejected input is never echoed); a write/runtime failure exits `1`. Surface the recording failure visibly without blind retries, and never repeat or undo the human's approval action. One submission per interaction is a workflow convention with no exactly-once delivery guarantee; a missed interaction simply leaves a gap for the retrospective to note.
 
@@ -272,19 +272,23 @@ Context: inside a scratch Git checkout with an active run (`run-walkthrough-1`, 
 ```
 
 ```bash
-pdk approval record --repo-context --json < approval-1.json
+# Isolate the simulated walkthrough in a throwaway ledger root so the
+# fictional records never touch the real approval/Memory ledger
+LEDGER_DIR="$(mktemp -d)"
+
+pdk approval record --repo-context --ledger-dir "$LEDGER_DIR" --json < approval-1.json
 # stdout: ApprovalEvent JSON — capture its event_id field (e.g., "apv-...")
 
 # Optional: link a non-sensitive run Memory note to the event
 pdk memory add --run run-walkthrough-1 --type decision \
   --body "Human chose broader session approval than once recommendation; review git prefix rules in retrospective." \
-  --ref <event_id> --json
+  --ref <event_id> --ledger-dir "$LEDGER_DIR" --json
 
 # External reader inspects the observation
-pdk approval list --json
+pdk approval list --ledger-dir "$LEDGER_DIR" --json
 ```
 
-An external reader identifies a comparable disagreement — `recommendation: "once"` vs `choice: "session"` with `choice_source: "human_report"` — while `effective_scope` remains `{"duration":"unknown","match":"unknown","target":"unknown"}`, so no effective permission is assumed. `pdk memory list --run run-walkthrough-1 --json` returns the note with `refs` containing `<event_id>`.
+An external reader identifies a comparable disagreement — `recommendation: "once"` vs `choice: "session"` with `choice_source: "human_report"` — while `effective_scope` remains `{"duration":"unknown","match":"unknown","target":"unknown"}`, so no effective permission is assumed. `pdk memory list --run run-walkthrough-1 --ledger-dir "$LEDGER_DIR" --json` returns the note with `refs` containing `<event_id>`.
 
 ### Reference walkthrough 2 — simulated workspace trust prompt (out-of-run, unknown outcome)
 
@@ -309,8 +313,9 @@ Context: a non-Git directory with `HERDR_ENV` unset — no `--repo-context`, no 
 ```
 
 ```bash
-pdk approval record --json < approval-2.json
-pdk approval list --json   # same ledger root: two records total
+# Reuses the throwaway ledger root from Walkthrough 1
+pdk approval record --ledger-dir "$LEDGER_DIR" --json < approval-2.json
+pdk approval list --ledger-dir "$LEDGER_DIR" --json   # same ledger root: two records total
 ```
 
 An external reader separates the unknown outcome (`choice: "unknown"`, `choice_source: "unknown"`, `effective_scope.duration: "unknown"`, `effective_scope.target: "worktree"`) from the known disagreement recorded in Walkthrough 1 — one record per interaction and no follow-up questions in either walkthrough.
