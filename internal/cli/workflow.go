@@ -70,11 +70,11 @@ func runWorkflowList(prog string, args []string, stdout, stderr io.Writer) int {
 	}
 	specs, err := paddock.LoadWorkflowSpecsFromSources(resolveWorkflowSources(opts.workflowsDir))
 	if err != nil {
-		fmt.Fprintf(stderr, "%s workflow list: %v\n", prog, err)
+		fmt.Fprintf(stderr, "%s workflow list: %s\n", prog, escapeForTerminal(err.Error()))
 		return 1
 	}
 	if err := writeWorkflowSpecs(stdout, specs, opts.asJSON); err != nil {
-		fmt.Fprintf(stderr, "%s workflow list: %v\n", prog, err)
+		fmt.Fprintf(stderr, "%s workflow list: %s\n", prog, escapeForTerminal(err.Error()))
 		return 1
 	}
 	return 0
@@ -121,23 +121,23 @@ func runWorkflowGet(prog string, args []string, stdout, stderr io.Writer) int {
 	}
 	spec, err := paddock.GetWorkflowSpecFromSources(resolveWorkflowSources(opts.workflowsDir), opts.name)
 	if err != nil {
-		fmt.Fprintf(stderr, "%s workflow get: %v\n", prog, err)
+		fmt.Fprintf(stderr, "%s workflow get: %s\n", prog, escapeForTerminal(err.Error()))
 		return 1
 	}
 	if opts.slot == "" {
 		if err := writeWorkflowSpec(stdout, spec, opts.asJSON); err != nil {
-			fmt.Fprintf(stderr, "%s workflow get: %v\n", prog, err)
+			fmt.Fprintf(stderr, "%s workflow get: %s\n", prog, escapeForTerminal(err.Error()))
 			return 1
 		}
 		return 0
 	}
 	role, content, err := paddock.WorkflowSlotContent(spec, opts.slot)
 	if err != nil {
-		fmt.Fprintf(stderr, "%s workflow get: %v\n", prog, err)
+		fmt.Fprintf(stderr, "%s workflow get: %s\n", prog, escapeForTerminal(err.Error()))
 		return 1
 	}
 	if err := writeWorkflowSlotView(stdout, spec, opts.slot, role, content, opts.asJSON); err != nil {
-		fmt.Fprintf(stderr, "%s workflow get: %v\n", prog, err)
+		fmt.Fprintf(stderr, "%s workflow get: %s\n", prog, escapeForTerminal(err.Error()))
 		return 1
 	}
 	return 0

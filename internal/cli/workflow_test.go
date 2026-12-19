@@ -1124,6 +1124,36 @@ func TestWorkflowCLIValidateStderrEscapesHostilePath(t *testing.T) {
 	}
 }
 
+func TestIssue48WorkflowListGetStderrEscapesLoaderErrors(t *testing.T) {
+	parent := t.TempDir()
+	missing := filepath.Join(parent, "missing\x1b\u009b\u202e")
+	escaped := filepath.Join(parent, `missing\x1b\u009b\u202e`)
+
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{name: "list", args: []string{"list", "--workflows-dir", missing}},
+		{name: "get", args: []string{"get", "sample", "--workflows-dir", missing}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			code, _, stderr := execWorkflow(tt.args...)
+			if code != 1 {
+				t.Fatalf("%s: exit code = %d, want 1", tt.name, code)
+			}
+			want := "pdk workflow " + tt.name + ": workflows dir " + escaped + " does not exist\n"
+			if !strings.Contains(stderr, want) {
+				t.Fatalf("%s: stderr missing escaped hostile path:\n got: %q\nwant contains: %q", tt.name, stderr, want)
+			}
+			for _, raw := range []string{"\x1b", "\u009b", "\u202e"} {
+				if strings.Contains(stderr, raw) {
+					t.Fatalf("%s: stderr contains raw control character %q:\n%q", tt.name, raw, stderr)
+				}
+			}
+		})
+	}
+}
+
 func TestWriteWorkflowValidationTextEscapesValues(t *testing.T) {
 	specs := []paddock.WorkflowSpec{
 		{Name: "good", Path: "/tmp/pa\th\x1b/good.md"},

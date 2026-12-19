@@ -158,7 +158,7 @@ func escapeForTerminal(s string) string {
 // escapeMultilineForTerminal is escapeForTerminal for multi-line text bodies
 // rendered to a terminal: it preserves LF and TAB (the body's line structure)
 // while escaping every other control or non-graphic rune. Role instructions
-// use it today; the workflow body should follow the same convention.
+// and workflow bodies use it.
 func escapeMultilineForTerminal(s string) string {
 	return escapeRunes(s, true)
 }
