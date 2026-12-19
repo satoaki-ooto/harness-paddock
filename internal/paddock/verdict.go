@@ -185,8 +185,9 @@ func resolveVerdictProvenance(ctx context.Context, req VerdictRecordRequest, fet
 
 // resolveVerifiedVerdict binds the event to the pane's verified identity.
 // Fail-closed conditions (untracked/stale pane, missing verified run_id or
-// role) return plain errors so the CLI exits 1; contradictory or backfilled
-// explicit flags return ErrInvalidInput so the CLI exits 2.
+// role) return plain errors so the CLI exits 1; contradictory explicit
+// flags, or --slot supplied when the verified pane has no recorded slot,
+// return ErrInvalidInput so the CLI exits 2.
 func resolveVerifiedVerdict(ctx context.Context, req VerdictRecordRequest, fetchSnapshot func(context.Context) (Snapshot, error)) (Event, error) {
 	pc, err := ResolvePaneContext(ctx, req.StateFile, req.PaneID, fetchSnapshot)
 	if err != nil {

@@ -142,7 +142,7 @@ flowchart TD
     EscalateTL --> EscalatedDecision["Decision (or Escalation to Design Doc)"] --> FixCoder
     FixCoder --> ReRev["MANDATORY GATE: reviewer (read-only) — Re-review fix commit (PASS)"]
     ReRev -- "FAIL" --> FixCoder
-    ReRev -- "PASS" --> FFMerge["Commander: git merge --ff-only <fix-sha> (fast-forward PR branch to reviewed SHA)"]
+    ReRev -- "PASS" --> FFMerge["worktree-lead: git merge --ff-only <fix-sha> (fast-forward PR branch to reviewed SHA)"]
     FFMerge --> CoordPush["coordinator: pdk gate check --run <run_id> --sha <new-HEAD> --workflow issue-to-pr --gate push (exit 0) -> git push & re-watch CI/bots"]
     CoordPush --> BotCheck
 
