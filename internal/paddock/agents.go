@@ -22,6 +22,7 @@ type AgentProfile struct {
 var agentProfiles = map[string]AgentProfile{
 	"claude": {Kind: "claude", Binary: "claude", HerdrNative: true, ModelFlag: "--model", EffortFlag: "--effort"},
 	"agy":    {Kind: "agy", Binary: "agy", HerdrNative: true, ModelFlag: "--model", EffortFlag: "--effort"},
+	"codex":  {Kind: "codex", Binary: "codex", HerdrNative: true, ModelFlag: "--model"},
 	"devin":  {Kind: "devin", Binary: "devin", HerdrNative: true, ModelFlag: "--model"},
 	"droid":  {Kind: "droid", Binary: "droid", HerdrNative: true},
 	"pi":     {Kind: "pi", Binary: "pi", HerdrNative: true, ModelFlag: "--model", EffortFlag: "--thinking"},
@@ -32,7 +33,7 @@ var agentProfiles = map[string]AgentProfile{
 func LookupAgent(kind string) (AgentProfile, error) {
 	p, ok := agentProfiles[kind]
 	if !ok {
-		return AgentProfile{}, fmt.Errorf("unsupported agent kind %q (supported: claude, agy, devin, droid, pi, pig, octet)", kind)
+		return AgentProfile{}, fmt.Errorf("unsupported agent kind %q (supported: claude, agy, codex, devin, droid, pi, pig, octet)", kind)
 	}
 	return p, nil
 }

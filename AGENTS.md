@@ -12,7 +12,7 @@ Development and operational rules for `harness-paddock` (binaries: `pdk` / `pdkc
   - `identity.go` — Run/WI/attempt ID validation & generation (`--run`, `--wi`, `--ref`, `--parent-run`, `--mode`)
   - `context.go` — `pdk context` pane self-identity resolution (`$HERDR_PANE_ID` + `state.json` + `terminal_id` anchor)
   - `state.go` — Atomic read/write of `~/.local/state/paddock/state.json`
-  - `agents.go` — Profiles and CLI flag mapping for `claude`, `agy`, `devin`, `droid`, `pi`, `pig`, `octet`
+  - `agents.go` — Profiles and CLI flag mapping for Herdr-native `claude`, `agy`, `codex`, `devin`, `droid`, `pi` and pane-wrapped `pig`, `octet`
   - `spawn.go` — Worktree/pane/agent spawn pipeline (`wt` + `herdr`) incl. `--workflow`/`--slot` prompt composition (Role -> Workflow -> Task)
   - `close.go` — Safe pane/agent shutdown (`herdr pane close`) with self-pane and managed-state guards
   - `repokey.go` — Canonical `<repo-key>` resolution (`git rev-parse --git-common-dir`, shared across linked worktrees; canonical `cwd` fallback outside git)

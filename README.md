@@ -9,7 +9,7 @@ A lightweight Go CLI for role-based AI coding agent orchestration on top of [Her
 | **Workspace** | A Herdr workspace (maps to one repository or git worktree) | `w1Q` |
 | **Tab** | A tab inside a workspace | `w1Q:t1` |
 | **Pane** | A split terminal frame inside a tab (hosts a shell or agent) | `w1Q:p1` |
-| **Agent (`kind`)** | The coding agent binary running in a pane | `claude`, `agy`, `devin`, `droid`, `pi`, `pig`, `octet` |
+| **Agent (`kind`)** | The coding agent binary running in a pane | `claude`, `agy`, `codex`, `devin`, `droid`, `pi` (Herdr-native); `pig`, `octet` (pane-wrapped) |
 | **Role** | A reusable role blueprint defined in TOML (purpose, default kind, model/effort, `extra_args`, instructions) | `planner`, `tech-lead`, `researcher`, `reviewer`, `coder`, `inspector` |
 | **Workflow** | A layered Markdown definition binding role names to workflow slots plus shared/per-slot prompt context | `issue-to-pr` |
 | **Run / Work Item** | Optional execution correlation recorded at spawn: `run_id` groups related spawns, `wi_id` names a work item inside a run, `attempt_id` identifies one spawn attempt | `run-6b1d44c5-190df939`, `wi-1`, `att-6b1d44c5-c32244d7` |
@@ -76,7 +76,7 @@ Agent arguments are assembled in a fixed order:
 `pdk spawn` fails fast on:
 
 - **Cross-boundary duplicate flags** — the same flag name (any token starting with `-`, compared up to `=`) appearing in both role `extra_args` and CLI `--` args. Repeating a flag within one side is allowed.
-- **Reserved flags** — the model/effort flags owned by each agent kind (`--model`, `--effort`, `--thinking`, or `--reasoning`, depending on `kind`) are rejected in `extra_args` and CLI args. Use `pdk --model` / `--effort` or the role's `model` / `effort` fields instead.
+- **Reserved flags** — the model/effort flags owned by each agent kind (`--model`, `--effort`, `--thinking`, or `--reasoning`, depending on `kind`) are rejected in `extra_args` and CLI args. Use `pdk --model` / `--effort` or the role's `model` / `effort` fields instead. `codex` supports `--model` but rejects `--effort` (matching `devin`).
 
 ### Breaking change (v0.2.0): `--kind` vs `default_kind`
 
