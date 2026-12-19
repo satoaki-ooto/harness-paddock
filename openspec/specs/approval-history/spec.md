@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change 62-approval-history. Update Purpose after archive.
+Cross-repository, run-optional structured approval observation recording and listing (`pdk approval record` / `pdk approval list`) persisted in a dedicated `<ledger-root>/approvals/events/` stream with closed-enum non-echoing validation, 3-state `offered` preservation, opt-in opaque repository correlation, and strict isolation from Phase 2a run ledgers.
 
 ## Requirements
 
