@@ -104,10 +104,24 @@ The following illustrative payload describes a Git request where the agent recom
 ```
 
 - Separate the requested operation from the breadth of the permission. In this example both reusable options describe prefix matching. If their matching rules differ, preserve the association per option. A displayed prefix option describes an offer. Even a confirmed session choice alone does not establish which rule took effect.
-- Distinguish a known absence of a recommendation (`none`) from an unobserved recommendation (`unknown`). Treat unseen options as unknown, distinct from an observed empty set.
+- Distinguish a known absence of a recommendation (`none`) from an unobserved recommendation (`unknown`).
 - Record an observed choice or an explicit human report with its source. Leave each unconfirmed fact unknown. For workspace trust, a known target class such as a worktree can coexist with an unknown duration. A refusal is a choice, never a duration.
 - Use code-defined enumerations for harness, operation, request type, options, recommendation, choice, source and scope dimensions. Include explicit unknown values. Reject unsupported fields and invalid values before writing. The recorder maps unfamiliar UI concepts to unknown. Never store raw commands, arguments, paths, dialog text, rule strings, arbitrary labels or explanations. Omit unrepresentable details. Validation diagnostics identify the expected field and allowed values without echoing rejected input.
 - Repository, run and role context are optional. Use only opaque, bounded correlation keys for repository and run context. Omit unsupported identifiers. Subject context is explicit. Never substitute the observing pane’s identity for the requesting agent. Exact field names, permitted identifiers, option representation and validation errors belong in the implementation specification.
+
+### Offered options
+
+The Stage 1 implementation specification must require an explicit `offered` value and preserve these three states through recording, storage and JSON output.
+
+| Observation | JSON value of `offered` |
+|---|---|
+| The observer missed the prompt or saw only part of the option list. | `null` |
+| The observer saw the entire prompt and confirmed it displayed no options, as with a free-form reply prompt. | `[]` |
+| The observer saw the complete list of one or more options. | A nonempty array of option objects, as in the Git example above. |
+
+Reject a missing key, the scalar `"unknown"` and placeholder entries such as `["unknown"]`. An unknown attribute of an observed option may still use the scalar `"unknown"`. Preserve each option's matching rule. The implementation specification must define canonical ordering and duplicate handling.
+
+When the array is nonempty, a known choice must match an offered option. A human may report a choice even when the observer recorded `null` or `[]`.
 
 ### Optional repository correlation
 
@@ -144,7 +158,8 @@ Each stage is a candidate for one Issue and one OpenSpec change.
 - With an isolated ledger root, list an empty history, record the Git example outside Git without Herdr, then list it from two unrelated repositories. Both return the same single event with unknown choice and scope. Check owner-only access to newly created directories and files (0700 and 0600 on Unix).
 - Inside a managed Herdr pane with a known run, omit subject context. Confirm that the observer's run, role and pane ID do not appear as subject facts.
 - With repository context explicitly enabled, compare records from two linked worktrees. Their correlation keys match and neither record exposes the repository name or path.
-- Record a known decision. Verify that recommendation, choice and observed scope round-trip independently. Distinguish absent and unknown recommendations, unseen and empty option sets, and options with different match types in one prompt.
+- Record a known decision. Verify that recommendation, choice and observed scope round-trip independently. Distinguish absent and unknown recommendations.
+- Record and list all three `offered` states. Verify that `null`, `[]` and a nonempty array with distinct per-option match types survive the round trip. Reject omissions, placeholder entries and known choices absent from a nonempty list.
 - Reject a raw command field and a token-like operation value without appending or echoing either input, including in argument parsing errors.
 - Concurrent successful submissions remain individually readable. A malformed approval event causes a visible list failure while the same run's memory, verdict and gate results remain unchanged.
 
