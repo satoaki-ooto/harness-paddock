@@ -32,7 +32,7 @@ A lightweight Go CLI for role-based AI coding agent orchestration on top of [Her
   - `$XDG_STATE_HOME/paddock/ledger` (default `~/.local/state/paddock/ledger`; override with `--ledger-dir` or `$PADDOCK_LEDGER_DIR`)
   - Events are stored per run at `<ledger>/<repo-key>/runs/<run_id>/events/` as immutable one-file-per-event JSON records; `<repo-key>` (`<sanitized-name>-<sha256[:12]>`) derives from the canonical `git rev-parse --git-common-dir`, so normal repos, linked `wt` worktrees, and bare repos resolve to the same ledger.
 - **Approval history** (Phase 2b; `pdk approval`):
-  - Dedicated append-only observation stream at `<ledger>/approvals/events/<unixnano>-<16hex>.json` (`schema_version: 1`, `kind: "approval"`), isolated from the per-run ledger above and sharing the same ledger-root precedence (`--ledger-dir` / `$PADDOCK_LEDGER_DIR` / XDG state).
+  - Dedicated append-only observation stream at `<ledger>/approvals/events/<unixnano>-<16hex>.json` (`schema_version: 2`, `kind: "approval"`), isolated from the per-run ledger above and sharing the same ledger-root precedence (`--ledger-dir` / `$PADDOCK_LEDGER_DIR` / XDG state).
 
 ## Role Definitions (`*.toml`) & `extra_args`
 
@@ -271,6 +271,7 @@ Required fields: `kind`, `harness`, `request_kind`, `operation`, `offered`, `rec
 - `--repo-context` (opt-in) attaches an opaque `repository` correlation key (`rc1-<32hex>`) derived via HMAC-SHA256 with a per-ledger-root `0600` secret over the canonical `git-common-dir` — identical across linked `wt` worktrees, never disclosing repository names or paths. Without it no `repository` key is stored; outside Git it fails (exit `1`).
 - `subject` (`run_id`, `role`) is **explicit-only**: taken solely from the payload and never auto-populated from observer Herdr/run state; `pane_id` is never stored.
 - Every field validates against closed code-defined enumerations (`kind`, `harness`, `request_kind`, `operation`, `offered`, `recommendation`, `choice`, `choice_source`, `effective_scope`). `offered` has three explicit states — `null` (unseen/partial), `[]` (confirmed none), or a canonically ordered option array — and `recommendation` distinguishes `none` (no recommendation given) from `unknown` (not observed).
+- Events are written with `schema_version: 2`; `pdk approval list` accepts stored events with `schema_version` from `1` through the current version, so records written before the v2 bump remain readable.
 - Invalid input exits `2` before any directory or file is created, with fixed schema-constant diagnostics that never echo rejected input — unsupported fields, raw command text, and token-like enum values are all rejected.
 
 ### Listing (`pdk approval list`)

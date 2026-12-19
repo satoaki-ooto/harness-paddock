@@ -21,7 +21,7 @@ import (
 // event and the maximum version LoadApprovals accepts. Adding, removing, or
 // renaming an enum value or field bumps it; older binaries then fail
 // visibly on newer records instead of misreporting them.
-const ApprovalSchemaVersion = 1
+const ApprovalSchemaVersion = 2
 
 // approvalMaxPayloadBytes caps the JSON document ParseApprovalPayload and
 // LoadApprovals accept.

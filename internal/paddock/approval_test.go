@@ -853,6 +853,45 @@ func TestApprovalLoadApprovalsOrdering(t *testing.T) {
 	}
 }
 
+// TestApprovalLoadApprovalsV1Compat proves stored schema_version 1 records
+// written before the v2 bump still load cleanly alongside v2 records.
+func TestApprovalLoadApprovalsV1Compat(t *testing.T) {
+	root := t.TempDir()
+	eventsDir := approvalTestEventsDir(t, root)
+
+	v1 := approvalTestStoredMap(t, approvalTestStoredEvent())
+	v1["schema_version"] = 1
+	approvalTestWriteStoredJSON(t, eventsDir, "1-0000000000000000.json", v1)
+
+	v2Stored, err := WriteApproval(root, approvalTestEvent())
+	if err != nil {
+		t.Fatalf("WriteApproval failed: %v", err)
+	}
+
+	events, err := LoadApprovals(root)
+	if err != nil {
+		t.Fatalf("LoadApprovals failed: %v", err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("LoadApprovals returned %d events, want 2 (v1 + v2): %+v", len(events), events)
+	}
+	var v1Loaded, v2Loaded bool
+	for _, ev := range events {
+		switch {
+		case ev.SchemaVersion == 1 && ev.EventID == "apv-1767225600000000000-0123456789abcdef":
+			v1Loaded = true
+		case ev.SchemaVersion == ApprovalSchemaVersion && ev.EventID == v2Stored.EventID:
+			v2Loaded = true
+		}
+	}
+	if !v1Loaded {
+		t.Fatalf("v1 record not loaded unchanged: %+v", events)
+	}
+	if !v2Loaded {
+		t.Fatalf("v2 record not loaded: %+v", events)
+	}
+}
+
 // TestApprovalLoadApprovalsStoredRejections covers stored-mode validation:
 // Paddock-assigned fields, repository format, and every payload rule
 // applied to stored records.
@@ -866,7 +905,7 @@ func TestApprovalLoadApprovalsStoredRejections(t *testing.T) {
 		want string
 	}{
 		{"schema_version zero", func(m map[string]any) { m["schema_version"] = 0 }, "unsupported schema_version"},
-		{"schema_version future", func(m map[string]any) { m["schema_version"] = 2 }, "unsupported schema_version"},
+		{"schema_version future", func(m map[string]any) { m["schema_version"] = 3 }, "unsupported schema_version"},
 		{"schema_version negative", func(m map[string]any) { m["schema_version"] = -1 }, "unsupported schema_version"},
 		{"schema_version string", func(m map[string]any) { m["schema_version"] = "1" }, `field "schema_version" must be an integer`},
 		{"schema_version float", func(m map[string]any) { m["schema_version"] = 1.5 }, `field "schema_version" must be an integer`},
@@ -1109,9 +1148,9 @@ func TestApprovalIsolationFromRunLedger(t *testing.T) {
 }
 
 // TestApprovalPayloadHarnessCodex proves the codex agent kind is accepted
-// end to end: payload parse, WriteApproval validation, and LoadApprovals
-// round-trip (the acceptance side of the drift guard in
-// TestApprovalHarnessCoversAgentProfiles).
+// end to end: payload parse, WriteApproval validation stamping
+// schema_version 2, and LoadApprovals round-trip (the acceptance side of
+// the drift guard in TestApprovalHarnessCoversAgentProfiles).
 func TestApprovalPayloadHarnessCodex(t *testing.T) {
 	ev, err := approvalTestParse(t, approvalTestMutateJSON(t, func(m map[string]any) {
 		m["harness"] = "codex"
@@ -1129,6 +1168,9 @@ func TestApprovalPayloadHarnessCodex(t *testing.T) {
 	stored, err := WriteApproval(root, want)
 	if err != nil {
 		t.Fatalf("WriteApproval failed: %v", err)
+	}
+	if stored.SchemaVersion != 2 {
+		t.Fatalf("codex record SchemaVersion = %d, want 2", stored.SchemaVersion)
 	}
 	events, err := LoadApprovals(root)
 	if err != nil {
