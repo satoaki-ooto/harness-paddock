@@ -77,11 +77,11 @@ func runRoleList(prog string, args []string, stdout, stderr io.Writer) int {
 	}
 	specs, err := paddock.LoadRoleSpecsFromSources(resolveRoleSources(opts.rolesDir))
 	if err != nil {
-		fmt.Fprintf(stderr, "%s role list: %v\n", prog, err)
+		fmt.Fprintf(stderr, "%s role list: %s\n", prog, escapeForTerminal(err.Error()))
 		return 1
 	}
 	if err := writeRoleSpecs(stdout, specs, opts.asJSON); err != nil {
-		fmt.Fprintf(stderr, "%s role list: %v\n", prog, err)
+		fmt.Fprintf(stderr, "%s role list: %s\n", prog, escapeForTerminal(err.Error()))
 		return 1
 	}
 	return 0
@@ -128,11 +128,11 @@ func runRoleGet(prog string, args []string, stdout, stderr io.Writer) int {
 	}
 	spec, err := paddock.GetRoleSpecFromSources(resolveRoleSources(opts.rolesDir), opts.name)
 	if err != nil {
-		fmt.Fprintf(stderr, "%s role get: %v\n", prog, err)
+		fmt.Fprintf(stderr, "%s role get: %s\n", prog, escapeForTerminal(err.Error()))
 		return 1
 	}
 	if err := writeRoleSpec(stdout, spec, opts); err != nil {
-		fmt.Fprintf(stderr, "%s role get: %v\n", prog, err)
+		fmt.Fprintf(stderr, "%s role get: %s\n", prog, escapeForTerminal(err.Error()))
 		return 1
 	}
 	return 0

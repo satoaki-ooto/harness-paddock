@@ -427,3 +427,35 @@ func TestWriteRoleSpecsTextEscapesScopeAndPath(t *testing.T) {
 		}
 	}
 }
+
+func TestIssue48RoleListGetStderrEscapesLoaderErrors(t *testing.T) {
+	dir := t.TempDir()
+	// Malformed TOML under a hostile filename: missing role directories are
+	// silently ignored, so a parse failure is the reachable loader error path.
+	writeRoleTOML(t, dir, "bad\x1b\u009b\u202e", "= nope\n")
+	escaped := filepath.Join(dir, `bad\x1b\u009b\u202e.toml`)
+
+	for _, tt := range []struct {
+		name string
+		run  func() (int, string, string)
+	}{
+		{name: "list", run: func() (int, string, string) { return execRoleList("--roles-dir", dir) }},
+		{name: "get", run: func() (int, string, string) { return execRoleGet("reviewer", "--roles-dir", dir) }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			code, _, stderr := tt.run()
+			if code != 1 {
+				t.Fatalf("%s: exit code = %d, want 1", tt.name, code)
+			}
+			want := "pdk role " + tt.name + ": parse role file " + escaped
+			if !strings.Contains(stderr, want) {
+				t.Fatalf("%s: stderr missing escaped hostile path:\n got: %q\nwant contains: %q", tt.name, stderr, want)
+			}
+			for _, raw := range []string{"\x1b", "\u009b", "\u202e"} {
+				if strings.Contains(stderr, raw) {
+					t.Fatalf("%s: stderr contains raw control character %q:\n%q", tt.name, raw, stderr)
+				}
+			}
+		})
+	}
+}
