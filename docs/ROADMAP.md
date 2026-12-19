@@ -57,7 +57,7 @@ Base:    pdk spawn / worktree (wt) / Role TOML / placement primitives (existing)
 ### Phase 2b: Approval History (Proposed)
 
 - [Approval History design](design/2026-12-19-approval-history.md) revises Pillar 4 after dogfooding. Record one structured observation after an approval interaction, even outside a repository or run. Keep the recommendation, human choice and observed permission scope distinct.
-- Let agents use the history to improve future decisions and harness settings. Phase 2b covers recording, retrieval and workflow guidance. It defers approval mediation and conditional automation. The earlier capability table, `pdk guard` evaluator and hook or sandbox integrations remain uncommitted ideas.
+- Let agents use the history to improve future decisions and harness settings. Phase 2b covers recording, retrieval and workflow guidance. It defers approval mediation and conditional automation. The earlier capability table, `pdk guard` evaluator, CLI approval-hook adapters and OS-sandbox integrations remain uncommitted ideas.
 
 ### Phase 3: Report Protocol, Monitoring & Swarm Sub-Runs (Planned)
 - **Pillar 2 — Report Protocol & Exception Monitoring** *(evolves former Candidate #4 `paddock-check`)*:
