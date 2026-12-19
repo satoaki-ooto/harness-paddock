@@ -166,7 +166,7 @@ func approvalCLITestAssertNoApprovalsDir(t *testing.T, ledgerDir string) {
 func approvalCLITestAssertGitExampleEvent(t *testing.T, ev map[string]any) {
 	t.Helper()
 	for k, want := range map[string]any{
-		"schema_version": float64(1),
+		"schema_version": float64(2),
 		"kind":           "approval",
 		"harness":        "agy",
 		"request_kind":   "command",

@@ -83,6 +83,49 @@ extra_args = ["--allowed-tools", "Bash(git *)", "path with 'quote'"]
 	}
 }
 
+func TestSpawnDryRunTextCodex(t *testing.T) {
+	tests := []struct {
+		name     string
+		roleTOML string
+		args     []string
+	}{
+		{
+			name:     "CLI kind and model",
+			roleTOML: "name = \"coder\"\n",
+			args:     []string{"--kind", "codex", "--model", "gpt-5.1-codex", "--dry-run"},
+		},
+		{
+			name: "role default kind and model",
+			roleTOML: `name = "coder"
+default_kind = "codex"
+model = "gpt-5.1-codex"
+`,
+			args: []string{"--dry-run"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := writeSpawnRoleDir(t, tt.roleTOML)
+			args := append([]string{"--role", "coder", "--roles-dir", dir}, tt.args...)
+			code, stdout, stderr := runSpawnCapture(t, "pdk", args)
+			if code != 0 {
+				t.Fatalf("runSpawn exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if !strings.HasPrefix(stdout, "dry-run: role=coder kind=codex launcher=herdr-agent\n") {
+				t.Fatalf("unexpected dry-run header:\n%s", stdout)
+			}
+			lines := plannedCommandLines(t, stdout)
+			if len(lines) != 2 {
+				t.Fatalf("got %d planned command lines, want 2:\n%s", len(lines), stdout)
+			}
+			wantStart := `herdr agent start coder-pane --kind codex --pane '<pane_id>' -- --model gpt-5.1-codex`
+			if lines[1] != wantStart {
+				t.Fatalf("agent start line = %q, want %q", lines[1], wantStart)
+			}
+		})
+	}
+}
+
 func TestSpawnDryRunTextWithBranchCreate(t *testing.T) {
 	dir := writeSpawnRoleDir(t, `name = "coder"
 default_kind = "claude"
@@ -280,6 +323,42 @@ extra_args = ["--add-dir", "/role"]
 			wantCode:   1,
 			wantStderr: "duplicate flag",
 		},
+		{
+			name:       "codex rejects CLI effort",
+			roleTOML:   "name = \"coder\"\n",
+			args:       []string{"--kind", "codex", "--effort", "high", "--dry-run"},
+			wantCode:   1,
+			wantStderr: `agent "codex" does not support --effort via CLI flag`,
+		},
+		{
+			name: "codex rejects effort from role",
+			roleTOML: `name = "coder"
+default_kind = "codex"
+effort = "high"
+`,
+			args:       []string{"--dry-run"},
+			wantCode:   1,
+			wantStderr: `agent "codex" does not support --effort via CLI flag`,
+		},
+		{
+			name: "codex rejects reserved model in CLI args",
+			roleTOML: `name = "coder"
+default_kind = "codex"
+`,
+			args:       []string{"--dry-run", "--", "--model", "gpt-5.1-codex"},
+			wantCode:   1,
+			wantStderr: "reserved flag",
+		},
+		{
+			name: "codex rejects model in role extra_args",
+			roleTOML: `name = "coder"
+default_kind = "codex"
+extra_args = ["--model", "gpt-5.1-codex"]
+`,
+			args:       []string{"--dry-run"},
+			wantCode:   1,
+			wantStderr: "reserved flag",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -309,6 +388,9 @@ func TestSpawnHelpTextKindFlag(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "cannot override a pinned default_kind") {
 		t.Fatalf("help output missing updated --kind description:\n%s", stderr)
+	}
+	if !strings.Contains(stderr, "supported: claude, agy, codex, devin, droid, pi, pig, octet") {
+		t.Fatalf("help output does not list codex among supported kinds:\n%s", stderr)
 	}
 	if strings.Contains(stderr, "agent kind override") {
 		t.Fatalf("help output still claims unconditional --kind override:\n%s", stderr)

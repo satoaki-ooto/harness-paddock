@@ -1,6 +1,6 @@
 ---
 name: paddock
-description: "Orchestrate role-assigned coding agents across Herdr panes and worktrunk (wt) worktrees using pdk / pdkctl. Use when the user asks to inspect running agents/roles, spawn role-based child agents (claude, agy, devin, droid, pi, pig, octet), delegate worktree tasks with roles or workflow slots, or safely close finished paddock-managed agents. Requires HERDR_ENV=1."
+description: "Orchestrate role-assigned coding agents across Herdr panes and worktrunk (wt) worktrees using pdk / pdkctl. Use when the user asks to inspect running agents/roles, spawn role-based child agents (claude, agy, codex, devin, droid, pi, pig, octet), delegate worktree tasks with roles or workflow slots, or safely close finished paddock-managed agents. Requires HERDR_ENV=1."
 ---
 
 # Paddock (`pdk` / `pdkctl`)
@@ -64,7 +64,7 @@ pdk spawn --role "<role>" [--kind "<kind>"] [--model "<model>"] [--effort "<effo
 - `pdk spawn` errors when the same flag name appears in both role `extra_args` and CLI `--` args (repeats on the same side are allowed), and when reserved model/effort flags (`--model`, `--effort`, `--thinking`, `--reasoning` — per kind) appear in either; use `--model`/`--effort` or role `model`/`effort` instead.
 - Use `--dry-run` to preview the exact `wt` / `herdr` commands without mutating state; `<wt_path>`, `<workspace_id>`, `<tab_pane_id>`, and `<pane_id>` in the output are placeholders resolved at run time.
 - Supported kinds:
-  - **Herdr-native (`herdr-agent`)**: `claude`, `agy`, `devin`, `droid`, `pi` — support `--task`, `--wait`, and `herdr agent read`/`prompt`.
+  - **Herdr-native (`herdr-agent`)**: `claude`, `agy`, `codex`, `devin`, `droid`, `pi` — support `--task`, `--wait`, and `herdr agent read`/`prompt`. `codex` supports `--model` but rejects `--effort` (matching `devin`).
   - **Pane-wrapped (`herdr-pane-run`)**: `pig`, `octet` — launched via `herdr pane run`; pass extra flags after `--`.
 - Pass native flags (for example `--mode auto` for `agy`) after `--`. Pass dash-prefixed values in `--flag=value` form (e.g. `--max-turns=-1`) to avoid false duplicate-flag errors; short aliases (e.g. `-m`) are not caught by the reserved-flag guard.
 

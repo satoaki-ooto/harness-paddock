@@ -12,7 +12,7 @@ Development and operational rules for `harness-paddock` (binaries: `pdk` / `pdkc
   - `identity.go` — Run/WI/attempt ID validation & generation (`--run`, `--wi`, `--ref`, `--parent-run`, `--mode`)
   - `context.go` — `pdk context` pane self-identity resolution (`$HERDR_PANE_ID` + `state.json` + `terminal_id` anchor)
   - `state.go` — Atomic read/write of `~/.local/state/paddock/state.json`
-  - `agents.go` — Profiles and CLI flag mapping for `claude`, `agy`, `devin`, `droid`, `pi`, `pig`, `octet`
+  - `agents.go` — Profiles and CLI flag mapping for Herdr-native `claude`, `agy`, `codex`, `devin`, `droid`, `pi` and pane-wrapped `pig`, `octet`
   - `spawn.go` — Worktree/pane/agent spawn pipeline (`wt` + `herdr`) incl. `--workflow`/`--slot` prompt composition (Role -> Workflow -> Task)
   - `close.go` — Safe pane/agent shutdown (`herdr pane close`) with self-pane and managed-state guards
   - `repokey.go` — Canonical `<repo-key>` resolution (`git rev-parse --git-common-dir`, shared across linked worktrees; canonical `cwd` fallback outside git)
@@ -22,7 +22,7 @@ Development and operational rules for `harness-paddock` (binaries: `pdk` / `pdkc
   - `memory.go` — `pdk memory add|list`: derived run memory (`kind: "memory"`, `decision`/`nit`/`handoff`), advisory only — never feeds gates
   - `gate.go` / `gate_check.go` — `pdk gate check`: deterministic join-gate evaluation (`verified` `fleet` verdicts on exact commit SHA; exit `0`/`3`/`1`/`2`) and `gate_<name>` workflow frontmatter resolution (`--require` > `--workflow`+`--gate` > default `reviewer:pass`)
   - `hook_manage.go` / `hook_run.go` — `pdk hook install|uninstall|status|run pre-push`: opt-in paddock-managed `git pre-push` hook enforcing the push gate (pass-through with no active run, fail-closed on stale/unanchored run panes or `PADDOCK_RUN_ID` mismatch)
-  - `approval.go` — `pdk approval record|list`: dedicated cross-repo approval observation stream (`<ledger-root>/approvals/events/`, `schema_version: 1`, `kind: "approval"`, closed enums, strict non-echoing stdin payload parser, deterministic `(ts, event_id)` ordering; isolated from run ledgers)
+  - `approval.go` — `pdk approval record|list`: dedicated cross-repo approval observation stream (`<ledger-root>/approvals/events/`, `schema_version: 2`, `kind: "approval"`, closed enums, strict non-echoing stdin payload parser, deterministic `(ts, event_id)` ordering; isolated from run ledgers)
   - `approval_repo.go` — Opt-in opaque repository correlation (`--repo-context`): `ApprovalRepoCorrelationKey` derives `rc1-<32hex>` via HMAC-SHA256 with a per-ledger-root `0600` secret over the symlink-resolved canonical `git-common-dir` (shared across linked worktrees, no name/path disclosure)
 - `.paddock/roles/` — Repository-local role definitions
 - `.paddock/workflows/` — Repository-local workflow definitions (e.g. `issue-to-pr.md`)

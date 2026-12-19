@@ -180,6 +180,115 @@ extra_args = ["--allowed-tools", "Bash(git *)", "path with 'quote'"]
 	}
 }
 
+func TestSpawnCodexModelDryRun(t *testing.T) {
+	const model = "gpt-5.1-codex"
+	tests := []struct {
+		name     string
+		roleTOML string
+		kind     string
+		model    string
+	}{
+		{
+			name:     "CLI kind and model",
+			roleTOML: "name = \"coder\"\n",
+			kind:     "codex",
+			model:    model,
+		},
+		{
+			name: "role default kind and model",
+			roleTOML: `name = "coder"
+default_kind = "codex"
+model = "gpt-5.1-codex"
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := SpawnRequest{
+				Role:        "coder",
+				RoleSources: writeSpawnRole(t, tt.roleTOML),
+				Kind:        tt.kind,
+				Model:       tt.model,
+				DryRun:      true,
+				CWD:         "/tmp/work",
+			}
+			res, err := Spawn(context.Background(), req)
+			if err != nil {
+				t.Fatalf("Spawn dry-run failed: %v", err)
+			}
+			if res.Kind != "codex" || res.Launcher != "herdr-agent" || res.Model != model || res.Effort != "" {
+				t.Fatalf("unexpected result: %+v", res)
+			}
+			if len(res.PlannedCommands) != 2 {
+				t.Fatalf("got %d planned commands, want 2: %q", len(res.PlannedCommands), res.PlannedCommands)
+			}
+			start := res.PlannedCommands[1]
+			sep := slices.Index(start, "--")
+			if sep < 0 {
+				t.Fatalf("agent start command missing -- separator: %q", start)
+			}
+			wantHead := []string{"herdr", "agent", "start", MakeAgentName("coder", "<pane>"), "--kind", "codex", "--pane", "<pane_id>"}
+			if !slices.Equal(start[:sep], wantHead) {
+				t.Fatalf("command head = %q, want %q", start[:sep], wantHead)
+			}
+			if got := start[sep+1:]; !slices.Equal(got, []string{"--model", model}) {
+				t.Fatalf("agent args = %q, want %q", got, []string{"--model", model})
+			}
+		})
+	}
+}
+
+func TestSpawnCodexEffortFailsFast(t *testing.T) {
+	tests := []struct {
+		name     string
+		roleTOML string
+		kind     string
+		effort   string
+	}{
+		{
+			name:     "CLI effort with unpinned role",
+			roleTOML: "name = \"coder\"\n",
+			kind:     "codex",
+			effort:   "high",
+		},
+		{
+			name: "role effort with pinned default_kind",
+			roleTOML: `name = "coder"
+default_kind = "codex"
+effort = "high"
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := SpawnRequest{
+				Role:        "coder",
+				RoleSources: writeSpawnRole(t, tt.roleTOML),
+				Kind:        tt.kind,
+				Effort:      tt.effort,
+				DryRun:      true,
+				CWD:         "/tmp/work",
+			}
+			wantErr := `agent "codex" does not support --effort via CLI flag`
+			if _, err := Spawn(context.Background(), req); err == nil {
+				t.Fatal("expected effort rejection, got nil")
+			} else if err.Error() != wantErr {
+				t.Fatalf("error = %q, want %q", err.Error(), wantErr)
+			}
+
+			// resolveSpawnConfig runs before the HERDR_ENV gate, so live
+			// spawn fails fast with the same error and no side effects.
+			t.Setenv("HERDR_ENV", "")
+			req.DryRun = false
+			if _, err := Spawn(context.Background(), req); err == nil {
+				t.Fatal("expected effort rejection without dry-run, got nil")
+			} else if err.Error() != wantErr {
+				t.Fatalf("error = %q, want %q", err.Error(), wantErr)
+			}
+		})
+	}
+}
+
 func TestSpawnDryRunPaneRunArgOrderAndQuoting(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -395,6 +504,22 @@ extra_args = ["--thinking", "low"]
 default_kind = "octet"
 `,
 			cliArgs: []string{"--reasoning", "low"},
+			wantErr: ErrReservedFlag,
+		},
+		{
+			name: "codex model flag in role extra_args",
+			roleTOML: `name = "coder"
+default_kind = "codex"
+extra_args = ["--model", "gpt-5.1-codex"]
+`,
+			wantErr: ErrReservedFlag,
+		},
+		{
+			name: "codex model flag in CLI args",
+			roleTOML: `name = "coder"
+default_kind = "codex"
+`,
+			cliArgs: []string{"--model", "gpt-5.1-codex"},
 			wantErr: ErrReservedFlag,
 		},
 	}
