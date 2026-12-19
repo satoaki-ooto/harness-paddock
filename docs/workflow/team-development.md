@@ -142,7 +142,8 @@ flowchart TD
     EscalateTL --> EscalatedDecision["Decision (or Escalation to Design Doc)"] --> FixCoder
     FixCoder --> ReRev["MANDATORY GATE: reviewer (read-only) — Re-review fix commit (PASS)"]
     ReRev -- "FAIL" --> FixCoder
-    ReRev -- "PASS" --> FFMerge["worktree-lead: git merge --ff-only <fix-sha> (fast-forward PR branch to reviewed SHA)"]
+    ReRev -- "PASS" --> FFMerge["worktree-lead (Commander, in PR-branch worktree): git merge --ff-only <fix-sha> (fast-forward PR branch to reviewed SHA)"]
+    FFMerge -- "ff impossible" --> FixCoder
     FFMerge --> CoordPush["coordinator: pdk gate check --run <run_id> --sha <new-HEAD> --workflow issue-to-pr --gate push (exit 0) -> git push & re-watch CI/bots"]
     CoordPush --> BotCheck
 
@@ -191,7 +192,7 @@ sequenceDiagram
             Coder-->>Coord: Commit SHA + mise run ci PASS
             Coord->>Rev: Mandatory re-review of fix commit
             Rev-->>Coord: PASS
-            Coord->>Lead: Fast-forward PR branch (git merge --ff-only <fix-sha>)
+            Coord->>Lead: Fast-forward PR branch (in PR-branch worktree: git merge --ff-only <fix-sha>)
             Lead-->>Coord: PR branch at <new-HEAD>
             Coord->>Coord: pdk gate check --run <run_id> --sha <new-HEAD> --workflow issue-to-pr --gate push (exit 0)
             Coord->>GH: git push & re-watch
@@ -201,7 +202,7 @@ sequenceDiagram
         Coder-->>Coord: Commit SHA + mise run ci PASS
         Coord->>Rev: Mandatory re-review of fix commit
         Rev-->>Coord: PASS
-        Coord->>Lead: Fast-forward PR branch (git merge --ff-only <fix-sha>)
+        Coord->>Lead: Fast-forward PR branch (in PR-branch worktree: git merge --ff-only <fix-sha>)
         Lead-->>Coord: PR branch at <new-HEAD>
         Coord->>Coord: pdk gate check --run <run_id> --sha <new-HEAD> --workflow issue-to-pr --gate push (exit 0)
         Coord->>GH: git push & re-watch
