@@ -1108,6 +1108,40 @@ func TestApprovalIsolationFromRunLedger(t *testing.T) {
 	}
 }
 
+// TestApprovalPayloadHarnessCodex proves the codex agent kind is accepted
+// end to end: payload parse, WriteApproval validation, and LoadApprovals
+// round-trip (the acceptance side of the drift guard in
+// TestApprovalHarnessCoversAgentProfiles).
+func TestApprovalPayloadHarnessCodex(t *testing.T) {
+	ev, err := approvalTestParse(t, approvalTestMutateJSON(t, func(m map[string]any) {
+		m["harness"] = "codex"
+	}))
+	if err != nil {
+		t.Fatalf("ParseApprovalPayload rejected codex harness: %v", err)
+	}
+	if ev.Harness != "codex" {
+		t.Fatalf("Harness = %q, want codex", ev.Harness)
+	}
+
+	root := t.TempDir()
+	want := approvalTestEvent()
+	want.Harness = "codex"
+	stored, err := WriteApproval(root, want)
+	if err != nil {
+		t.Fatalf("WriteApproval failed: %v", err)
+	}
+	events, err := LoadApprovals(root)
+	if err != nil {
+		t.Fatalf("LoadApprovals failed: %v", err)
+	}
+	if len(events) != 1 || !reflect.DeepEqual(events[0], stored) {
+		t.Fatalf("LoadApprovals = %+v, want stored %+v", events, stored)
+	}
+	if events[0].Harness != "codex" {
+		t.Fatalf("round-trip Harness = %q, want codex", events[0].Harness)
+	}
+}
+
 // TestApprovalHarnessCoversAgentProfiles is the harness drift guard: every
 // agent profile kind must be representable in the approval harness enum.
 func TestApprovalHarnessCoversAgentProfiles(t *testing.T) {
