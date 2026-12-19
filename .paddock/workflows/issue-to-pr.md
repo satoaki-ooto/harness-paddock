@@ -35,6 +35,12 @@ Note: when `pdk spawn` loaded this workflow via `--workflows-dir <dir>` (outside
 - Halt on an unresolved `Escalation` (Design Doc `Revisit trigger` hit) and escalate to the human before proceeding.
 - Archive inside the PR before the final reviewer PASS, as its own `chore(openspec): archive <name>` commit.
 - Never auto-approve `blocked` prompts — surface the visible screen and wait for explicit human approval.
+- Observer approval observation (Phase 2b — full procedure in `docs/workflow/team-development.md` "Approval Observation Procedure"):
+  - The human answers approval prompts directly; the observer never sends approval keys and never treats past decisions as authorization.
+  - Record exactly one observation per interaction after it resolves via `pdk approval record [--repo-context] --json < payload.json`, using closed enumerations only.
+  - When only resumed work is visible, leave `choice`, `choice_source`, and unconfirmed `effective_scope` fields `"unknown"`; never ask follow-up questions just to fill gaps, and never assume effective permission from an offered option or a confirmed choice alone.
+  - Keep raw commands, arguments, paths, dialog text, and rule strings out of approval CLI arguments, records, and Memory; when a run exists, optionally link a non-sensitive note via `pdk memory add --type decision|nit|handoff --body "..." --ref <event_id>`.
+  - Surface recording failures (exit `2` validation / exit `1` write-runtime) visibly without blind retries or repeating/undoing the human action.
 - `git push` beyond the workflow flow, `gh pr merge`, `wt remove`, and cleanup run only with explicit human authorization.
 - Issue-`commander` handoff precondition: before sending a re-review to `reviewer` or handing off to `coder` or `coordinator`, confirm the upstream agent has settled (`idle`/`done`), read its output via `herdr agent read`, and verified the actual on-disk files / `git diff` / commit SHA match what the downstream prompt claims.
 

@@ -224,6 +224,97 @@ sequenceDiagram
     Lead->>Lead: Record Workflow follow-up / deferred nits on downstream Issues, pdk close agents, update local default branch (e.g., git fetch / git pull --ff-only if checked out)
 ```
 
+## Approval Observation Procedure (Phase 2b)
+
+Phase 2b ([Approval History design](../design/2026-12-19-approval-history.md); Stage 1 merged in PR #65) adds a user-wide, append-only approval-observation stream at `<ledger-root>/approvals/events/`, isolated from the run ledger and from join gates. Any agent that sees an approval interaction — the `commander` by default, but also agents outside a run — may record one structured observation per interaction so external retrospectives can compare recommendations with human choices. Recording never controls the pane: approval handling stays with the human and the harness, and a past choice grants no authority.
+
+### Observer lifecycle
+
+1. **Present and wait**: when a harness approval prompt becomes visible in Herdr (`herdr agent read --source visible`), surface the options and any recommendation to the human and wait. The human answers the prompt directly; the observer never sends approval keys, never auto-approves `blocked` prompts, and never treats a past decision as authorization for a new request.
+2. **Capture what is known**: record `choice` + `choice_source` (`observed` or `human_report`) when the choice is visible or the human explicitly reports it. When only resumed work is visible, leave `choice`, `choice_source`, and every unconfirmed `effective_scope` dimension as `"unknown"` — never ask follow-up questions just to complete a record, and never assume effective permission from an offered option or a confirmed choice alone.
+3. **Record once**: after the interaction, submit exactly one payload with `pdk approval record [--repo-context] --json < payload.json`. Every field uses the closed enumerations; `offered` is required and keeps three states distinct — `null` (prompt missed or only partially seen), `[]` (confirmed the prompt displayed no options), or a nonempty canonically ordered array of options with per-option `match`. In-run observations may add explicit `subject` (`run_id`, `role`) and opt in to `--repo-context` for an opaque repository correlation key; out-of-run observations omit both.
+4. **Optional Memory link**: when a run exists, an observer may add a non-sensitive note — `pdk memory add --run <run_id> --type decision|nit|handoff --body "..." --ref <event_id>` — so the note's `refs` point at the approval `event_id` (`apv-<unixnano>-<16hex>`). Memory remains optional, keeps its existing validation rules, and never feeds gates.
+5. **Surface failures, never retry blindly**: a rejected payload exits `2` (validation — nothing is written and rejected input is never echoed); a write/runtime failure exits `1`. Surface the recording failure visibly without blind retries, and never repeat or undo the human's approval action. One submission per interaction is a workflow convention with no exactly-once delivery guarantee; a missed interaction simply leaves a gap for the retrospective to note.
+
+### Sensitive-content exclusion
+
+Raw commands, arguments, filesystem paths, dialog text, and rule strings stay out of approval CLI arguments, stored approval records, and Memory. The recorder maps unfamiliar UI concepts to `unknown`, rejects unsupported fields, and its diagnostics name the expected field and allowed values without echoing rejected input — omit unrepresentable details instead of approximating them.
+
+### Reference walkthrough 1 — simulated Git prefix prompt (in-run, known disagreement)
+
+Context: inside a scratch Git checkout with an active run (`run-walkthrough-1`, subject role `coder`); opt in to `--repo-context`. The `agy` harness shows a Git command approval dialog offering single use, a session prefix rule, a persistent prefix rule, and deny. The observer recommends `once`; the human answers directly and explicitly reports choosing `session` (`human_report`). The effective permission rule is not confirmed, so every `effective_scope` dimension stays `"unknown"`.
+
+```json
+{
+  "kind": "approval",
+  "harness": "agy",
+  "request_kind": "command",
+  "operation": "git",
+  "offered": [
+    {"choice": "once"},
+    {"choice": "session", "match": "prefix"},
+    {"choice": "persistent", "match": "prefix"},
+    {"choice": "deny"}
+  ],
+  "recommendation": "once",
+  "choice": "session",
+  "choice_source": "human_report",
+  "effective_scope": {
+    "duration": "unknown",
+    "match": "unknown",
+    "target": "unknown"
+  },
+  "subject": {
+    "run_id": "run-walkthrough-1",
+    "role": "coder"
+  }
+}
+```
+
+```bash
+pdk approval record --repo-context --json < approval-1.json
+# stdout: "recorded approval event_id=apv-..." — capture <event_id>
+
+# Optional: link a non-sensitive run Memory note to the event
+pdk memory add --run run-walkthrough-1 --type decision \
+  --body "Human chose broader session approval than once recommendation; review git prefix rules in retrospective." \
+  --ref <event_id> --json
+
+# External reader inspects the observation
+pdk approval list --json
+```
+
+An external reader identifies a comparable disagreement — `recommendation: "once"` vs `choice: "session"` with `choice_source: "human_report"` — while `effective_scope` remains `{"duration":"unknown","match":"unknown","target":"unknown"}`, so no effective permission is assumed. `pdk memory list --run run-walkthrough-1 --json` returns the note with `refs` containing `<event_id>`.
+
+### Reference walkthrough 2 — simulated workspace trust prompt (out-of-run, unknown outcome)
+
+Context: a non-Git directory with `HERDR_ENV` unset — no `--repo-context`, no `subject`, and no Memory note. The `agy` harness pauses on a workspace trust prompt; the observer sees only resumed work and does not ask follow-up questions to fill gaps. The target class (`worktree`) is known while duration and match stay `"unknown"`; `offered` is `null` (the prompt options were not fully observed) and `recommendation` is `"none"` (a known absence of a recommendation).
+
+```json
+{
+  "kind": "approval",
+  "harness": "agy",
+  "request_kind": "workspace_trust",
+  "operation": "unknown",
+  "offered": null,
+  "recommendation": "none",
+  "choice": "unknown",
+  "choice_source": "unknown",
+  "effective_scope": {
+    "duration": "unknown",
+    "match": "unknown",
+    "target": "worktree"
+  }
+}
+```
+
+```bash
+pdk approval record --json < approval-2.json
+pdk approval list --json   # same ledger root: two records total
+```
+
+An external reader separates the unknown outcome (`choice: "unknown"`, `choice_source: "unknown"`, `effective_scope.duration: "unknown"`, `effective_scope.target: "worktree"`) from the known disagreement recorded in Walkthrough 1 — one record per interaction and no follow-up questions in either walkthrough.
+
 ## Non-Negotiable Guardrails
 
 | Rule | Rationale |
@@ -243,7 +334,7 @@ sequenceDiagram
 | **Commander handoff precondition** | Before sending a re-review to `reviewer` or handing off to `coder`/`coordinator`, the Issue `commander` MUST confirm the upstream agent settled (`idle`/`done`), its output was read (`herdr agent read`), and the actual on-disk files / `git diff` / commit SHA match what the downstream prompt claims. |
 | **Role change clears `terminal_id` anchor** | `pdk role set` with a pane-ID target assigning a different role clears the pane's recorded `terminal_id` (run identity is preserved), so the pane fails closed in `pdk context`, `pdk list --run/--workflow`, and `pdk hook run pre-push` until re-spawned — a relabelled pane cannot keep recording `verified` verdicts under the wrong role. (Agent-name targets update only the `ByAgentName` entry and leave a spawned pane's `ByPaneID` anchor untouched.) |
 | **Dedicated tabs for non-coding roles** | Use `herdr tab create` for `planner`, `tech-lead`, `researcher`, `reviewer`, and `coordinator` so panes stay readable until `pdk spawn --target tab` (`v0.3.0`) is implemented. |
-| **Never auto-approve `blocked` prompts** | Surface the visible screen (`herdr agent read --source visible`) to the human and wait for explicit approval. |
+| **Never auto-approve `blocked` prompts; observe approvals once (Phase 2b)** | Surface the visible screen (`herdr agent read --source visible`) to the human and wait for explicit approval — the human answers directly, the observer never sends approval keys and never treats past decisions as authorization. After the interaction, record exactly one structured observation per the [Approval Observation Procedure (Phase 2b)](#approval-observation-procedure-phase-2b): closed enumerations only, `choice`/`choice_source`/unconfirmed `effective_scope` left `"unknown"` without follow-up questions or assumed effective permission, raw commands/arguments/paths/dialog text/rule strings excluded from CLI arguments, records, and Memory, optional non-sensitive Memory link via `--ref <event_id>` when a run exists, and recording failures (exit `2`/`1`) surfaced visibly without blind retries or repeating/undoing the human action. |
 | **Explicit authorization for merge & cleanup** | `coordinator` only runs `gh pr merge` when authorized (using the merge strategy approved by the human); the root `worktree-lead` only runs `wt remove` on WI/Issue worktrees when requested. |
 | **Merge gate: everything settled, 0 unresolved threads** | `coordinator` never merges until ALL CI checks AND all AI bot reviews (e.g., Devin Review, Kilo Code Review) have settled and 0 unresolved review threads remain on the PR — late bot findings must not land after the gate closed. |
 | **Verify bot claims before coding** | `coordinator` (Sonnet) must check bot comments against source code, `openspec/specs/`, and Design Docs to filter false positives before delegating to `coder`. |

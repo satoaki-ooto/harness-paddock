@@ -29,6 +29,10 @@ Informal backlog and future direction for `harness-paddock` (`pdk` / `pdkctl`). 
   - Stage 3: Issue #38 (Merged in PR #46)
   - Stage 4: Issue #39 (Merged in PR #50)
   - Stage 5: Issue #40
+- **Approval History (Phase 2b)**: User-wide, append-only structured approval observations (`pdk approval record|list`, `<ledger-root>/approvals/events/`, `schema_version: 1`, closed enums, strict non-echoing stdin payload parser, deterministic `(ts, event_id)` ordering, opt-in opaque `--repo-context` correlation) isolated from run ledgers; observer procedure in the team workflow, English workflow docs, and embedded `paddock` skill with human-control guardrails, unknown-preserving fields, sensitive-content exclusion, optional Memory `--ref <event_id>` linkage, failure surfacing without blind retries, and offline walkthrough/validation coverage.
+  - Design Doc: [docs/design/2026-12-19-approval-history.md](design/2026-12-19-approval-history.md)
+  - Stage 1: Issue #62 (Merged in PR #65)
+  - Stage 2: Issue #63
 
 ## Architecture Direction: Heterogeneous Fleet & Swarm Foundation
 
@@ -53,11 +57,6 @@ Base:    pdk spawn / worktree (wt) / Role TOML / placement primitives (existing)
 - **Threat model**: Guardrails prevent accidental drift and skipped checks, not adversarial bypass.
 
 ## Active Design & Phased Foundation
-
-### Phase 2b: Approval History (Proposed)
-
-- [Approval History design](design/2026-12-19-approval-history.md) revises Pillar 4 after dogfooding. Record one structured observation after an approval interaction, even outside a repository or run. Keep the recommendation, human choice and observed permission scope distinct.
-- Let agents use the history to improve future decisions and harness settings. Phase 2b covers recording, retrieval and workflow guidance. It defers approval mediation and conditional automation. The earlier capability table, `pdk guard` evaluator, CLI approval-hook adapters and OS-sandbox integrations remain uncommitted ideas.
 
 ### Phase 3: Report Protocol, Monitoring & Swarm Sub-Runs (Planned)
 - **Pillar 2 — Report Protocol & Exception Monitoring** *(evolves former Candidate #4 `paddock-check`)*:
