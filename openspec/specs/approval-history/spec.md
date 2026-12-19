@@ -7,7 +7,7 @@ Cross-repository, run-optional structured approval observation recording and lis
 ## Requirements
 
 ### Requirement: Dedicated approval history storage and Unix owner-only permissions
-The system SHALL persist approval observations as immutable 1-file-per-event JSON files (`schema_version: 1`, `kind: "approval"`) under `<ledger-root>/approvals/events/<unixnano>-<16hex>.json` using the standard ledger-root precedence and atomic temp-file rename, creating newly created directories as `0700` and files as `0600` on Unix while isolating the stream from run ledgers.
+The system SHALL persist approval observations as immutable 1-file-per-event JSON files (`schema_version: 2`, `kind: "approval"`) under `<ledger-root>/approvals/events/<unixnano>-<16hex>.json` using the standard ledger-root precedence and atomic temp-file rename, creating newly created directories as `0700` and files as `0600` on Unix while isolating the stream from run ledgers. Listing SHALL accept stored records with `schema_version` from `1` through the current schema version, so records written before a version bump (v1) remain readable.
 
 #### Scenario: Newly created approval history directories and files have owner-only Unix permissions
 - **WHEN** `pdk approval record` writes the first approval observation into a non-existent isolated `--ledger-dir` on Unix (including under umask `000`)
@@ -22,11 +22,11 @@ The system SHALL persist approval observations as immutable 1-file-per-event JSO
 - **THEN** `pdk approval list --ledger-dir <dir>` fails visibly with exit code `1` without echoing file contents, while `pdk memory list`, `pdk verdict list`, and `pdk gate check` for that run continue to succeed with unchanged results
 
 ### Requirement: Cross-repository, run-optional approval observation recording (`pdk approval record`)
-The system SHALL provide `pdk approval record [--repo-context] [--ledger-dir DIR] [--json]` reading a single JSON observation payload (at most 65536 bytes) from stdin without requiring a Git checkout, Herdr session, or active run, assigning `schema_version: 1`, `kind: "approval"`, a unique `event_id`, and an RFC3339Nano UTC `ts` from a single UTC instant.
+The system SHALL provide `pdk approval record [--repo-context] [--ledger-dir DIR] [--json]` reading a single JSON observation payload (at most 65536 bytes) from stdin without requiring a Git checkout, Herdr session, or active run, assigning `schema_version: 2`, `kind: "approval"`, a unique `event_id`, and an RFC3339Nano UTC `ts` from a single UTC instant.
 
 #### Scenario: Recording the Git example outside Git without Herdr or a run succeeds and lists identically across unrelated repositories
 - **WHEN** `pdk approval list --ledger-dir <dir> --json` runs against an empty isolated ledger root, then `pdk approval record --ledger-dir <dir>` records the design's Git example (`harness: "agy"`, `request_kind: "command"`, `operation: "git"`, four offered options, `recommendation: "once"`, `choice: "unknown"`, `choice_source: "unknown"`, `effective_scope: {"duration": "unknown", "match": "unknown", "target": "unknown"}`) from a non-Git directory with `HERDR_ENV` unset and no run, and then `pdk approval list --ledger-dir <dir> --json` runs from two unrelated Git repositories
-- **THEN** the initial empty list exits `0` and outputs `[]`, the record command exits `0`, and both subsequent list invocations exit `0` and return the exact same single event containing `schema_version: 1`, `kind: "approval"`, a non-empty `event_id`, a UTC RFC3339Nano `ts`, `choice: "unknown"`, `choice_source: "unknown"`, and `effective_scope: {"duration": "unknown", "match": "unknown", "target": "unknown"}`
+- **THEN** the initial empty list exits `0` and outputs `[]`, the record command exits `0`, and both subsequent list invocations exit `0` and return the exact same single event containing `schema_version: 2`, `kind: "approval"`, a non-empty `event_id`, a UTC RFC3339Nano `ts`, `choice: "unknown"`, `choice_source: "unknown"`, and `effective_scope: {"duration": "unknown", "match": "unknown", "target": "unknown"}`
 
 ### Requirement: Explicit subject context and opt-in opaque repository correlation
 The system SHALL keep `subject` (`run_id`, `role`) and `repository` strictly opt-in: `pdk approval record` SHALL NEVER read observer Herdr/run/state context or record `pane_id`, and when `--repo-context` is passed SHALL derive an opaque `repository` key (`rc1-<32hex>`) via per-ledger-root `0600` HMAC-SHA256 over the canonical `git-common-dir` without disclosing repo names or paths.

@@ -21,7 +21,7 @@ import (
 // event and the maximum version LoadApprovals accepts. Adding, removing, or
 // renaming an enum value or field bumps it; older binaries then fail
 // visibly on newer records instead of misreporting them.
-const ApprovalSchemaVersion = 1
+const ApprovalSchemaVersion = 2
 
 // approvalMaxPayloadBytes caps the JSON document ParseApprovalPayload and
 // LoadApprovals accept.
@@ -97,7 +97,7 @@ func (e approvalEnum) String() string { return strings.Join(e, ", ") }
 
 var (
 	approvalKindValues        = approvalEnum{"approval"}
-	approvalHarnessValues     = approvalEnum{"claude", "agy", "devin", "droid", "pi", "pig", "octet", "unknown"}
+	approvalHarnessValues     = approvalEnum{"claude", "agy", "codex", "devin", "droid", "pi", "pig", "octet", "unknown"}
 	approvalRequestKindValues = approvalEnum{"command", "file_read", "file_write", "network", "mcp_tool", "workspace_trust", "unknown"}
 	approvalOperationValues   = approvalEnum{"git", "gh", "go", "mise", "make", "npm", "npx", "pnpm", "yarn", "cargo", "python", "node", "docker", "kubectl", "curl", "wget", "ssh", "rm", "pdk", "herdr", "wt", "openspec", "unknown"}
 	// Declaration order defines the canonical sort order for offered options.

@@ -37,6 +37,35 @@ func TestBuildAgentArgs(t *testing.T) {
 	}
 }
 
+func TestLookupAndBuildCodexAgentArgs(t *testing.T) {
+	p, err := LookupAgent("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := AgentProfile{Kind: "codex", Binary: "codex", HerdrNative: true, ModelFlag: "--model"}
+	if p != want {
+		t.Fatalf("profile = %+v, want %+v", p, want)
+	}
+	if _, err := LookupAgent("no-such-kind"); err == nil {
+		t.Fatal("expected error for unsupported kind")
+	} else if want := `unsupported agent kind "no-such-kind" (supported: claude, agy, codex, devin, droid, pi, pig, octet)`; err.Error() != want {
+		t.Fatalf("error = %q, want %q", err.Error(), want)
+	}
+
+	got, err := BuildAgentArgs(p, "gpt-5.1-codex", "", nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if wantArgs := []string{"--model", "gpt-5.1-codex"}; !reflect.DeepEqual(got, wantArgs) {
+		t.Fatalf("got %v, want %v", got, wantArgs)
+	}
+	if _, err := BuildAgentArgs(p, "gpt-5.1-codex", "high", nil); err == nil {
+		t.Fatal("expected error when passing effort to codex")
+	} else if want := `agent "codex" does not support --effort via CLI flag`; err.Error() != want {
+		t.Fatalf("error = %q, want %q", err.Error(), want)
+	}
+}
+
 func TestMakeAgentNameAndShellJoin(t *testing.T) {
 	if got := MakeAgentName("reviewer", "w1Q:p2"); got != "reviewer-w1qp2" {
 		t.Fatalf("got %q, want reviewer-w1qp2", got)
