@@ -417,6 +417,37 @@ func TestWorkflowCLIValidateFailures(t *testing.T) {
 	}
 }
 
+func TestWorkflowCLIValidateIndentedForHeading(t *testing.T) {
+	roleDir := writeCLIRoleDir(t)
+	wfDir := t.TempDir()
+	path := writeWorkflowMD(t, wfDir, "wf.md", "+++\nname = \"wf\"\ndescription = \"d\"\nslot_reviewer = \"reviewer\"\n+++\nshared\n\n  ## for: ghost\nghost bits\n")
+	want := "pdk workflow validate: parse workflow file " + path + ": body line 3: indented ## for: heading is not allowed; start it at column 0"
+
+	// Text mode: the load error goes to stderr with exit code 1.
+	code, stdout, stderr := execWorkflow("validate", "--workflows-dir", wfDir, "--roles-dir", roleDir)
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if strings.TrimRight(stderr, "\n") != want {
+		t.Fatalf("stderr = %q, want %q", stderr, want)
+	}
+	if stdout != "" {
+		t.Fatalf("expected no stdout for load error, got:\n%s", stdout)
+	}
+
+	// JSON mode: the load error still goes to stderr; no validation result is emitted.
+	code, stdout, stderr = execWorkflow("validate", "--json", "--workflows-dir", wfDir, "--roles-dir", roleDir)
+	if code != 1 {
+		t.Fatalf("json exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "body line 3: indented ## for: heading is not allowed; start it at column 0") {
+		t.Fatalf("json stderr missing body line error:\n%s", stderr)
+	}
+	if strings.Contains(stdout, `"valid"`) {
+		t.Fatalf("json stdout should not contain a validation result:\n%s", stdout)
+	}
+}
+
 func TestParseInterleaved(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

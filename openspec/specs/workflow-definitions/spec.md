@@ -30,7 +30,7 @@ The system SHALL parse `+++`-delimited flat frontmatter (`name`, `description`, 
 
 #### Scenario: Indented slot-looking heading inside a list item fails closed
 - **WHEN** a workflow body contains a list item, a blank line, and a two-space-indented `  ## for: ghost` heading followed by example text and a real column-0 `## for: <declared>` heading
-- **THEN** loading the workflow fails with an error naming the 1-based body line, and validation reports `body line <N>: indented ## for: heading is not allowed; start it at column 0` without reporting an undeclared `ghost` slot section
+- **THEN** loading the workflow fails with the `parse workflow file <path>: body line <N>: indented ## for: heading is not allowed; start it at column 0` load error, and the `ValidateWorkflow` API reports a `WorkflowIssue` with `body line <N>: indented ## for: heading is not allowed; start it at column 0`; neither path reports an undeclared `ghost` slot section
 
 #### Scenario: Commented-out declared slot heading does not capture following text
 - **WHEN** a workflow declares `reviewer` and `coder` slots and its body contains a real `## for: reviewer` section, a standalone multiline `<!--` / `## for: coder` / `-->` comment, visible reviewer guidance after the comment, and a later real `## for: coder` section
@@ -65,7 +65,7 @@ The system SHALL validate workflow definitions offline via `pdk workflow validat
 
 #### Scenario: Indented slot heading fails offline validation
 - **WHEN** a workflow body contains an otherwise-valid `## for: <slot>` heading indented by 1-3 leading spaces outside fenced code blocks and HTML comment blocks
-- **THEN** `pdk workflow validate` exits non-zero with an error identifying the 1-based body line
+- **THEN** `pdk workflow validate` exits non-zero via the load-error path and reports `parse workflow file <path>: body line <N>: indented ## for: heading is not allowed; start it at column 0` on stderr, rather than emitting the issue in the `--json` validation result
 
 #### Scenario: Invalid gate_<name> frontmatter type, empty array, duplicates, invalid gate name, unknown role, or non-pass result fails validation
 - **WHEN** a workflow declares a `gate_<name>` key whose value is not a string array (e.g. a plain string), is an empty array (`[]`), contains duplicate entries, has `<name>` violating `^[a-z0-9][a-z0-9._-]{0,63}$`, has `<role>` (split on the last `:`) not present in the configured Role TOML names (`roleNameSet`), or has `<result>` other than `pass`
