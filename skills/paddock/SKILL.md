@@ -168,7 +168,7 @@ pdk close "<agent-name-or-pane-id>"
 - **Optional Memory link**: when a run exists, `pdk memory add --run <id> --type decision|nit|handoff --body "..." --ref <event_id>` links a non-sensitive note to the approval `event_id` (`apv-<unixnano>-<16hex>`); Memory stays advisory and never feeds gates.
 - **Failures**: exit `2` = validation rejection (nothing written, rejected input never echoed); exit `1` = write/runtime failure. Surface the failure visibly without blind retries, and never repeat or undo the human's action.
 - **Read back**: `pdk approval list [--ledger-dir DIR] [--json]` returns all observations under the ledger root in `(ts, event_id)` order — no run, pane, or Herdr connection required.
-- In-run observations may include explicit `subject` (`run_id`, `role`) and opt in to `--repo-context` (opaque `rc1-<32hex>` key, requires a git checkout); out-of-run prompts omit both. Full procedure and reference walkthroughs: `docs/workflow/team-development.md` "Approval Observation Procedure (Phase 2b)".
+- In-run observations may include explicit `subject` (`run_id`, `role`) and opt in to `--repo-context` (opaque `rc1-<32hex>` key, requires a git checkout); out-of-run prompts omit both.
 
 ## Manual role tagging
 

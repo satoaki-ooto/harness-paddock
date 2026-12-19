@@ -482,24 +482,12 @@ func TestApprovalWalkthroughEndToEnd(t *testing.T) {
 }
 
 // TestApprovalWalkthroughWorkflowValidate runs the offline workflow gate:
-// `pdk workflow validate issue-to-pr` against the repo-local starter
-// workflow with a hermetic roles directory declaring the standard team
-// roles, proving the starter workflow validates without any user-level role
-// configuration.
+// `pdk workflow validate issue-to-pr` against a hermetic team-workflow
+// fixture with roles for every declared slot, proving the walkthrough's
+// workflow/gate declarations validate without repository-local or
+// user-level configuration.
 func TestApprovalWalkthroughWorkflowValidate(t *testing.T) {
-	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	workflowsDir := filepath.Join(repoRoot, ".paddock", "workflows")
-	rolesDir := t.TempDir()
-	for _, role := range []string{"planner", "tech-lead", "researcher", "coder", "reviewer", "coordinator"} {
-		writeRoleTOML(t, rolesDir, role,
-			"name = \""+role+"\"\n"+
-				"description = \"hermetic walkthrough fixture role\"\n"+
-				"default_kind = \"claude\"\n"+
-				"instructions = \"offline test fixture\"\n")
-	}
+	workflowsDir, rolesDir := writeTeamWorkflowFixture(t)
 
 	code, stdout, stderr := execWorkflow("validate", "issue-to-pr",
 		"--workflows-dir", workflowsDir, "--roles-dir", rolesDir)

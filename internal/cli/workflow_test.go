@@ -64,6 +64,44 @@ func writeCLIRoleDir(t *testing.T) string {
 	return dir
 }
 
+// writeTeamWorkflowFixture writes a representative team workflow and the
+// roles it binds into separate hermetic directories, preserving slot and
+// join-gate validation coverage without depending on a repository-local
+// workflow file.
+func writeTeamWorkflowFixture(t *testing.T) (string, string) {
+	t.Helper()
+	wfDir := t.TempDir()
+	writeWorkflowMD(t, wfDir, "issue-to-pr.md", "+++\n"+
+		"name = \"issue-to-pr\"\n"+
+		"description = \"Hermetic team workflow fixture\"\n"+
+		"default_mode = \"fleet\"\n"+
+		"slot_planner = \"planner\"\n"+
+		"slot_tech_lead = \"tech-lead\"\n"+
+		"slot_researcher = \"researcher\"\n"+
+		"slot_coder = \"coder\"\n"+
+		"slot_reviewer = \"reviewer\"\n"+
+		"slot_coordinator = \"coordinator\"\n"+
+		"gate_integrate = [\"reviewer:pass\"]\n"+
+		"gate_push = [\"reviewer:pass\"]\n"+
+		"+++\n"+
+		"# Team fixture\n\n"+
+		"## for: planner\nPlanner guidance.\n\n"+
+		"## for: tech_lead\nTech-lead guidance.\n\n"+
+		"## for: researcher\nResearcher guidance.\n\n"+
+		"## for: coder\nCoder guidance.\n\n"+
+		"## for: reviewer\nReviewer guidance.\n\n"+
+		"## for: coordinator\nCoordinator guidance.\n")
+	roleDir := t.TempDir()
+	for _, role := range []string{"planner", "tech-lead", "researcher", "coder", "reviewer", "coordinator"} {
+		writeRoleTOML(t, roleDir, role,
+			"name = \""+role+"\"\n"+
+				"description = \"hermetic team fixture role\"\n"+
+				"default_kind = \"claude\"\n"+
+				"instructions = \"offline test fixture\"\n")
+	}
+	return wfDir, roleDir
+}
+
 func TestWorkflowCLIListTextAndJSON(t *testing.T) {
 	dir := writeCLIWorkflowDir(t)
 
@@ -331,7 +369,7 @@ func TestWorkflowCLIDefaultDirsMayBeMissing(t *testing.T) {
 	t.Setenv("PADDOCK_WORKFLOWS_DIR", "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	// Run outside the repo so upward project discovery (.paddock/workflows)
-	// finds nothing — this repo ships its own starter workflow.
+	// finds no repository workflow.
 	t.Chdir(t.TempDir())
 
 	code, stdout, _ := execWorkflow("list", "--json")
@@ -792,19 +830,11 @@ func TestWorkflowGateCLIValidate(t *testing.T) {
 	}
 }
 
-func TestWorkflowCLIValidateStarterWorkflow(t *testing.T) {
-	// The shipped starter workflow must stay valid in CI: point --workflows-dir
-	// at the repo's .paddock/workflows and --roles-dir at stub roles covering
-	// every slot binding (slot IDs differ from role names, e.g. tech_lead).
-	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	wfDir := filepath.Join(repoRoot, ".paddock", "workflows")
-	roleDir := t.TempDir()
-	for _, role := range []string{"planner", "tech-lead", "researcher", "coder", "reviewer", "coordinator"} {
-		writeRoleTOML(t, roleDir, role, "name = \""+role+"\"\n")
-	}
+func TestWorkflowCLIValidateFixtureWorkflow(t *testing.T) {
+	// The fixture covers every standard team slot and both Phase 2a join
+	// gates; validation must not depend on a repository-local starter
+	// workflow.
+	wfDir, roleDir := writeTeamWorkflowFixture(t)
 
 	code, stdout, _ := execWorkflow("validate", "issue-to-pr", "--workflows-dir", wfDir, "--roles-dir", roleDir)
 	if code != 0 {
@@ -814,7 +844,7 @@ func TestWorkflowCLIValidateStarterWorkflow(t *testing.T) {
 		t.Fatalf("validate output missing ok line:\n%s", stdout)
 	}
 
-	// The starter workflow declares the Phase 2a join gates.
+	// The fixture declares the Phase 2a join gates.
 	code, stdout, _ = execWorkflow("get", "issue-to-pr", "--json", "--workflows-dir", wfDir)
 	if code != 0 {
 		t.Fatalf("get exit code = %d, want 0\nstdout:\n%s", code, stdout)
