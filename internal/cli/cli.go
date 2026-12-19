@@ -105,6 +105,19 @@ func parseListFlags(prog string, args []string, stderr io.Writer) (listOptions, 
 	if err := fs.Parse(args); err != nil {
 		return listOptions{}, err
 	}
+	// fs.Visit reports only explicitly supplied flags, so an omitted filter
+	// still means "unfiltered" while --run "" / --workflow "" fail fast.
+	var emptyFilter string
+	fs.Visit(func(f *flag.Flag) {
+		if emptyFilter == "" && (f.Name == "run" || f.Name == "workflow") && f.Value.String() == "" {
+			emptyFilter = f.Name
+		}
+	})
+	if emptyFilter != "" {
+		err := fmt.Errorf("--%s must not be empty", emptyFilter)
+		fmt.Fprintf(stderr, "%s list: %v\n", prog, err)
+		return listOptions{}, err
+	}
 	return opts, nil
 }
 
