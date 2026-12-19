@@ -60,14 +60,14 @@ flowchart TD
 
 | Role | Workspace | Model Tier | Lifecycle | Permissions & Responsibilities |
 | :--- | :--- | :--- | :--- | :--- |
-| **`worktree-lead`** | Root checkout (orchestration location — not tied to a branch name) | Standard–High | Session-long (cross-Issue) | Human interface, cross-Issue coordination, Track A orchestration, Stage B0 setup & handoff (select start commit → Issue branch → dedicated Issue worktree → verify location/branch/`HEAD`), Escalation routing, and post-merge cleanup (`wt remove` when authorized, cross-Issue follow-ups, `git pull --ff-only`) |
+| **`worktree-lead`** | Root checkout (orchestration location — not tied to a branch name) | Standard–High | Session-long (cross-Issue) | Human interface, cross-Issue coordination, Track A orchestration, Stage B0 setup & handoff (read Issue, verify observable `Done when`, select starting commit, create Issue branch → dedicated Issue worktree → verify location/branch/`HEAD`, hand off to `commander`), Escalation routing, and post-merge cleanup (`wt remove` when authorized, cross-Issue follow-ups, `git pull --ff-only`) |
 | **`commander`** | Dedicated Issue worktree | Standard (`agy` / `gemini-4-neon-medium`) | Issue-scoped (one Issue = one Commander, owns Stages B1–B3) | Orchestrate a single Issue end-to-end inside its worktree: work planning, create/verify WI branches & worktrees from the exact committed spec SHA, delegate roles under one `run_id`, gate reviews, integrate WI commits in the Issue worktree, and coordinate PR delivery (incl. fast-forwarding the PR branch after bot-fix re-review PASS). Delegates implementation to `coder`; no source edits |
 | **`planner`** | Dedicated tab (root checkout for Track A; Issue worktree for Track B1) | Standard | Task-scoped (close when doc/artifacts done) | Design Doc wall-climbing (`/design-doc-coach`), fresh-session Issue drafting (`/issue-create`), and Track B1 OpenSpec Change authoring (`proposal.md`, `specs/<cap>/spec.md`, `tasks.md`). Read-only except writing approved Design Docs or `openspec/changes/<N>-<slug>/` |
 | **`researcher`** | Dedicated tab | Medium (`swe-2-1-high`) | Ephemeral (**1 question = 1 session**, close immediately) | Single-question, fact-based codebase & primary-source verification using `/ask` (read-only; emits `CONFIRMED / WRONG / PARTIAL`) |
 | **`tech-lead`** | Dedicated tab | High (`claude-opus-5-5`) | **Phase-scoped (keep alive until phase finishes)** | Author/lock `design.md` (`Inherited decisions`, `Decisions`, `Risks / Trade-offs`, `Escalation`), lock API/error/file-boundary contracts for parallel WIs in Track B1, and resolve PR/bot escalations (read-only; keep alive across Track B1–B3 as needed to avoid cold restarts) |
-| **`coder`** | Dedicated WI worktree (parallelizable) | Coding-focused (`swe-2-flash-max`) | Worktree-scoped (keep until WI PASS / integrated) | Implement, run task `検証:` + `mise run ci`, and create clean local `git commit` for a single WI or fix. During integration in the Issue worktree, updates `tasks.md` checkboxes and creates the separate `chore(openspec): archive <name>` commit (no `git push`, `merge`, or worktree removal) |
+| **`coder`** | Dedicated worktree (WI / fix; parallelizable) | Coding-focused (`swe-2-flash-max`) | Worktree-scoped (keep until WI PASS / integrated) | Implement, run task `検証:` + `mise run ci`, and create clean local `git commit` for a single WI or fix. During integration in the Issue worktree, updates `tasks.md` checkboxes and creates the separate `chore(openspec): archive <name>` commit (no `git push`, `merge`, or worktree removal) |
 | **`reviewer`** | Dedicated tab (target worktree) | High (`claude-opus-5-5`) | Gate-scoped (close after PASS) | Independent review of Design Docs, OpenSpec Change artifacts (`openspec validate --strict`, `Done when` <-> Scenario coverage, Escalations, WI file boundaries), per-WI diffs, and final integrated + archive commits; emits PASS/FAIL verdicts (strictly read-only; no git/PR mutations) |
-| **`coordinator`** | Dedicated tab (Issue worktree) | Mid-tier (`claude-sonnet-5-5`) | **PR-scoped (keep alive from push through merge)** | Post-review delivery via `/pr-create`: verify preconditions (`all_done`, no open Escalation, archive present), push branch, create PR (`Closes #N`, `Change`, `Verification`, `Archive`), watch CI & AI bot reviews, triage with evidence, reply/resolve threads, and execute authorized PR merge (no source or spec edits) |
+| **`coordinator`** | Dedicated tab (target worktree; Issue worktree in Track B) | Mid-tier (`claude-sonnet-5-5`) | **PR-scoped (keep alive from push through merge)** | Post-review delivery via `/pr-create`: verify preconditions (`all_done`, no open Escalation, archive present), push branch, create PR (`Closes #N`, `Change`, `Verification`, `Archive`), watch CI & AI bot reviews, triage with evidence, reply/resolve threads, and execute authorized PR merge (no source or spec edits) |
 
 ---
 
@@ -103,7 +103,7 @@ flowchart TD
 flowchart TD
     Start["Stage B0: worktree-lead (root checkout) — Read Issue #N + Design Doc"] --> HasDW{"Issue has observable<br/>Done when?"}
     HasDW -- "No" --> StopDW["STOP: Do not write proposal; return to Issue/Human to define Done when"]
-    HasDW -- "Yes" --> B0Setup["worktree-lead — Select start commit, create Issue branch, create dedicated Issue worktree, verify location / branch / HEAD"]
+    HasDW -- "Yes" --> B0Setup["worktree-lead — Select starting commit (<start>), create Issue branch, create dedicated Issue worktree, verify location / branch / HEAD"]
     B0Setup -- "handoff" --> B1Plan["Stage B1: commander (Issue worktree) coordinates planner — Create openspec/changes/<N>-<slug>/: proposal.md, specs/<cap>/spec.md (WHEN/THEN), tasks.md (with 検証:)"]
 
     B1Plan --> NeedDesign{"Design choices, contracts,<br/>or parallel WI split needed?"}
@@ -157,7 +157,7 @@ flowchart TD
     BotCheck -- "All CI checks green AND all AI bot reviews settled<br/>with 0 unresolved threads" --> MergeAuth{"Merge authorized?"}
     MergeAuth -- "Escalate to root worktree-lead / Human" --> MergeAuth
     MergeAuth -- "Yes" --> Merge["coordinator: gh pr merge (Closes #N + updates specs)"]
-    Merge --> Cleanup["Stage B3-Cleanup: worktree-lead (root checkout) — Record Workflow follow-up / deferred nits on downstream Issues, pdk close agents, wt remove -D WI/Issue worktrees (when authorized), git pull --ff-only"]
+    Merge --> Cleanup["Stage B3-Cleanup: worktree-lead (root checkout) — Record Workflow follow-up / deferred nits on downstream Issues, pdk close agents, wt remove -D WI/Issue worktrees (when authorized), update local default branch (e.g., git fetch / git pull --ff-only if checked out)"]
 ```
 
 ### Track B Key Rules
@@ -221,7 +221,7 @@ sequenceDiagram
     Lead-->>Coord: Merge authorized
     Coord->>GH: gh pr merge (Closes #N + specs archived)
     Coord-->>Lead: Merged SHA + Issue closed
-    Lead->>Lead: Record Workflow follow-up / deferred nits on downstream Issues, pdk close agents, git pull --ff-only
+    Lead->>Lead: Record Workflow follow-up / deferred nits on downstream Issues, pdk close agents, update local default branch (e.g., git fetch / git pull --ff-only if checked out)
 ```
 
 ## Non-Negotiable Guardrails
