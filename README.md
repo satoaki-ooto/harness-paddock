@@ -31,6 +31,8 @@ A lightweight Go CLI for role-based AI coding agent orchestration on top of [Her
 - **Shared event ledger** (Phase 2a; `pdk verdict` / `pdk memory` / `pdk gate check` / `pdk hook`):
   - `$XDG_STATE_HOME/paddock/ledger` (default `~/.local/state/paddock/ledger`; override with `--ledger-dir` or `$PADDOCK_LEDGER_DIR`)
   - Events are stored per run at `<ledger>/<repo-key>/runs/<run_id>/events/` as immutable one-file-per-event JSON records; `<repo-key>` (`<sanitized-name>-<sha256[:12]>`) derives from the canonical `git rev-parse --git-common-dir`, so normal repos, linked `wt` worktrees, and bare repos resolve to the same ledger.
+- **Approval history** (Phase 2b; `pdk approval`):
+  - Dedicated append-only observation stream at `<ledger>/approvals/events/<unixnano>-<16hex>.json` (`schema_version: 1`, `kind: "approval"`), isolated from the per-run ledger above and sharing the same ledger-root precedence (`--ledger-dir` / `$PADDOCK_LEDGER_DIR` / XDG state).
 
 ## Role Definitions (`*.toml`) & `extra_args`
 
@@ -232,6 +234,32 @@ pdk hook run pre-push [-- <remote-name> [<remote-url>]]   # what git invokes
 - `install` refuses to overwrite a non-paddock hook and `uninstall` removes only paddock-managed files. The hook script is a thin `exec pdk hook run pre-push`.
 - On `git push`, `pdk hook run pre-push` resolves the active run — a verified pane's `run_id` (which also supplies its active workflow), `PADDOCK_RUN_ID` alone, or pass-through — skips branch deletions, and runs the push gate on every non-deletion pushed tip SHA without `--allow-asserted`. The gate is the active workflow's declared `gate_push` when a verified pane supplies that workflow, else the default `reviewer:pass` — a `PADDOCK_RUN_ID`-only activation outside a verified pane has no known workflow, so it always uses `reviewer:pass`. Any failing ref aborts the push (exit `3`); pushes with no active run pass through, while stale/unanchored tracked run panes or `PADDOCK_RUN_ID` mismatches fail closed (exit `1`).
 
+## Approval History (Phase 2b)
+
+`pdk` can record and list structured **approval observations** — which options a harness offered, what it recommended, what the human actually chose, and the effective permission granted — in a dedicated append-only stream under `<ledger-root>/approvals/events/`. It records and lists only: no aggregation, ranking, `eval`, or `max_scope`, and no automatic approval, key sending, or permission enforcement. Observations never require a Git checkout, Herdr session, or active run, so the same history serves every repository under one ledger root.
+
+### Recording (`pdk approval record`)
+
+```bash
+pdk approval record [--repo-context] [--ledger-dir DIR] [--json] < payload.json
+```
+
+- Reads a single JSON observation payload (at most 65536 bytes) from **stdin**; all content comes from the payload — there are no field, subject, run, or role flags. `--json` prints the stored event.
+- `--repo-context` (opt-in) attaches an opaque `repository` correlation key (`rc1-<32hex>`) derived via HMAC-SHA256 with a per-ledger-root `0600` secret over the canonical `git-common-dir` — identical across linked `wt` worktrees, never disclosing repository names or paths. Without it no `repository` key is stored; outside Git it fails (exit `1`).
+- `subject` (`run_id`, `role`) is **explicit-only**: taken solely from the payload and never auto-populated from observer Herdr/run state; `pane_id` is never stored.
+- Every field validates against closed code-defined enumerations (`kind`, `harness`, `request_kind`, `operation`, `offered`, `recommendation`, `choice`, `choice_source`, `effective_scope`). `offered` has three explicit states — `null` (unseen/partial), `[]` (confirmed none), or a canonically ordered option array — and `recommendation` distinguishes `none` (no recommendation given) from `unknown` (not observed).
+- Invalid input exits `2` before any directory or file is created, with fixed schema-constant diagnostics that never echo rejected input — unsupported fields, raw command text, and token-like enum values are all rejected.
+
+### Listing (`pdk approval list`)
+
+```bash
+pdk approval list [--ledger-dir DIR] [--json]
+```
+
+- Reads `<ledger-root>/approvals/events/` independently of cwd and never invokes Git; skips dotfiles, `*.tmp`, non-`.json` files, and subdirectories.
+- Events sort deterministically by ascending UTC `ts`, then lexical `event_id`. An empty history prints `[]` under `--json`.
+- A malformed stored record fails the whole list visibly (exit `1`) without echoing file contents; run-ledger `memory`, `verdict`, and `gate` operations are unaffected.
+
 ## Spawn Placement (`--target` / `--tab` / `--direction`)
 
 `pdk spawn` chooses where the new agent's pane goes with four optional flags. Omitting all of them keeps the historical behavior: split the current pane to the right.
@@ -346,6 +374,10 @@ pdk memory add --type nit --body "deferred nit" --ref "file.go:12"
 pdk memory list --run run-6b1d44c5-190df939
 pdk gate check --run run-6b1d44c5-190df939 --sha HEAD --workflow issue-to-pr --gate push
 pdk hook install pre-push   # opt-in: enforce the push gate on git push
+
+# 5b. Record and list approval observations (Phase 2b; stdin JSON payload)
+pdk approval record --repo-context --json < payload.json
+pdk approval list --json
 
 # 6. Close a paddock-managed pane/agent and clean up state.json
 pdk close inspector-w0p6
