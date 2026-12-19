@@ -254,12 +254,12 @@ func LoadApprovals(ledgerRoot string) ([]ApprovalEvent, error) {
 			continue
 		}
 		path := filepath.Join(eventsDir, name)
-		if !entry.Type().IsRegular() {
-			return nil, fmt.Errorf("approval event file %s: not a regular file", path)
-		}
 		info, err := entry.Info()
 		if err != nil {
 			return nil, fmt.Errorf("approval event file %s: %w", path, err)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("approval event file %s: not a regular file", path)
 		}
 		if info.Size() > approvalMaxPayloadBytes {
 			return nil, fmt.Errorf("approval event file %s: exceeds 65536 bytes", path)

@@ -44,14 +44,19 @@ func approvalRepoTestPerm(t *testing.T, path string) os.FileMode {
 // approvalRepoTestSanitizeGitEnv clears ambient Git environment variables
 // for the duration of the test so ApprovalRepoCorrelationKey's git calls can
 // never resolve a repository through GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR,
-// GIT_INDEX_FILE, or injected GIT_CONFIG_* pairs. t.Setenv registers the
-// restore of each original value; os.Unsetenv removes the variable for the
-// test body. Tests calling this must not use t.Parallel().
+// GIT_INDEX_FILE, or injected GIT_CONFIG_* pairs. Git config file discovery is
+// pinned off instead of unset: GIT_CONFIG_GLOBAL points at os.DevNull and
+// GIT_CONFIG_NOSYSTEM disables the system config, so ambient user/system
+// gitconfig files cannot leak in either. t.Setenv registers the restore of
+// each original value; os.Unsetenv removes the variable for the test body.
+// Tests calling this must not use t.Parallel().
 func approvalRepoTestSanitizeGitEnv(t *testing.T) {
 	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	keys := []string{
 		"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
-		"GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_COUNT",
+		"GIT_CONFIG_COUNT",
 	}
 	for _, kv := range os.Environ() {
 		key, _, _ := strings.Cut(kv, "=")

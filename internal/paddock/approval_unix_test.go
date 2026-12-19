@@ -136,5 +136,8 @@ func TestApprovalUnixLoadApprovalsRejectsNonRegular(t *testing.T) {
 		if !strings.Contains(err.Error(), "exceeds 65536 bytes") {
 			t.Fatalf("error %q does not report the size cap", err.Error())
 		}
+		if strings.Contains(err.Error(), "invalid payload") {
+			t.Fatalf("error %q came from payload decoding, not the pre-read size guard", err.Error())
+		}
 	})
 }

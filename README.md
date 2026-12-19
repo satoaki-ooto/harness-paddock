@@ -265,7 +265,7 @@ Minimal valid payload (a Git command observation):
 }
 ```
 
-Required fields: `kind`, `harness`, `request_kind`, `operation`, `offered`, `recommendation`, `choice`, `choice_source`, `effective_scope` (`subject` is optional). Inside `offered`, `match` is required for `session`/`persistent` options and must be omitted for `once`/`deny`. Full enumerations and constraints live in [`openspec/specs/approval-history/spec.md`](openspec/specs/approval-history/spec.md).
+Required fields: `kind`, `harness`, `request_kind`, `operation`, `offered`, `recommendation`, `choice`, `choice_source`, `effective_scope` (`subject` is optional). Inside `offered`, `match` is required for `session`/`persistent` options and must be omitted for `once`/`deny`. Full enumerations and constraints live in [`openspec/specs/approval-history/spec.md`](openspec/specs/approval-history/spec.md) (requirements and scenarios); the full closed-enum tables are in the Stage 1 design snapshot at [`openspec/changes/archive/2026-12-19-62-approval-history/design.md`](openspec/changes/archive/2026-12-19-62-approval-history/design.md).
 
 - Reads a single JSON observation payload (at most 65536 bytes) from **stdin**; all content comes from the payload — there are no field, subject, run, or role flags. `--json` prints the stored event.
 - `--repo-context` (opt-in) attaches an opaque `repository` correlation key (`rc1-<32hex>`) derived via HMAC-SHA256 with a per-ledger-root `0600` secret over the canonical `git-common-dir` — identical across linked `wt` worktrees, never disclosing repository names or paths. Without it no `repository` key is stored; outside Git it fails (exit `1`).

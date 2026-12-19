@@ -319,7 +319,7 @@ func TestApprovalCLIObserverContextNotLeaked(t *testing.T) {
 		}
 	}
 
-	leaks := []string{"run-1", "w1:p1", "term-live-1", "subject", "repository", "pane_id"}
+	leaks := []string{"run-1", "w1:p1", "term-live-1", "subject", "repository", "pane_id", "coder"}
 	for _, leak := range leaks {
 		if strings.Contains(stdout, leak) {
 			t.Fatalf("record --json output leaked %q:\n%s", leak, stdout)
@@ -696,53 +696,53 @@ func TestApprovalCLICanaryNoEcho(t *testing.T) {
 	tests := []struct {
 		name  string
 		stdin string
-		args  func(ledgerDir string) []string
+		args  func(t *testing.T, ledgerDir string) []string
 	}{
-		{"unknown long flag", validPayload, func(d string) []string {
+		{"unknown long flag", validPayload, func(_ *testing.T, d string) []string {
 			return []string{"record", "--operation=" + canary, "--ledger-dir", d}
 		}},
-		{"unknown flag name", validPayload, func(d string) []string {
+		{"unknown flag name", validPayload, func(_ *testing.T, d string) []string {
 			return []string{"record", "--" + canary, "--ledger-dir", d}
 		}},
-		{"invalid bool flag value", validPayload, func(d string) []string {
+		{"invalid bool flag value", validPayload, func(_ *testing.T, d string) []string {
 			return []string{"record", "--json=" + canary, "--ledger-dir", d}
 		}},
-		{"invalid shorthand", validPayload, func(d string) []string {
+		{"invalid shorthand", validPayload, func(_ *testing.T, d string) []string {
 			return []string{"record", "-" + canary + "=x", "--ledger-dir", d}
 		}},
-		{"positional argument", validPayload, func(d string) []string {
+		{"positional argument", validPayload, func(_ *testing.T, d string) []string {
 			return []string{"record", canary, "--ledger-dir", d}
 		}},
-		{"unknown subcommand", validPayload, func(d string) []string {
+		{"unknown subcommand", validPayload, func(t *testing.T, d string) []string {
 			t.Setenv("PADDOCK_LEDGER_DIR", d)
 			return []string{canary}
 		}},
 		{"payload raw command field", approvalCLITestPayload(t, func(m map[string]any) {
 			m["command"] = canary
-		}), func(d string) []string {
+		}), func(_ *testing.T, d string) []string {
 			return []string{"record", "--ledger-dir", d}
 		}},
 		{"payload unknown field", approvalCLITestPayload(t, func(m map[string]any) {
 			m[canary] = "x"
-		}), func(d string) []string {
+		}), func(_ *testing.T, d string) []string {
 			return []string{"record", "--ledger-dir", d}
 		}},
 		{"payload token-like operation", approvalCLITestPayload(t, func(m map[string]any) {
 			m["operation"] = canary
-		}), func(d string) []string {
+		}), func(_ *testing.T, d string) []string {
 			return []string{"record", "--ledger-dir", d}
 		}},
 		{"payload offered placeholder", approvalCLITestPayload(t, func(m map[string]any) {
 			m["offered"] = []any{canary}
-		}), func(d string) []string {
+		}), func(_ *testing.T, d string) []string {
 			return []string{"record", "--ledger-dir", d}
 		}},
 		{"payload subject run_id", approvalCLITestPayload(t, func(m map[string]any) {
 			m["subject"] = map[string]any{"run_id": canary}
-		}), func(d string) []string {
+		}), func(_ *testing.T, d string) []string {
 			return []string{"record", "--ledger-dir", d}
 		}},
-		{"malformed JSON payload", `{"kind":"approval","harness":"` + canary, func(d string) []string {
+		{"malformed JSON payload", `{"kind":"approval","harness":"` + canary, func(_ *testing.T, d string) []string {
 			return []string{"record", "--ledger-dir", d}
 		}},
 	}
@@ -750,7 +750,7 @@ func TestApprovalCLICanaryNoEcho(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ledgerDir := t.TempDir()
-			code, stdout, stderr := approvalCLITestCapture(t, tt.stdin, tt.args(ledgerDir)...)
+			code, stdout, stderr := approvalCLITestCapture(t, tt.stdin, tt.args(t, ledgerDir)...)
 			if code != 2 {
 				t.Fatalf("exit code = %d, want 2\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 			}
